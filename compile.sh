@@ -225,6 +225,32 @@ if [ -d "${SOURCE_DIR}/bin" ]; then
     echo -e "${GREEN}✓ 已复制: bin/ 目录${NC}"
 fi
 
+# 复制 lib/ 共享库目录 (hardware.sh, logger.sh, network.sh, license.sh, permission.sh)
+if [ -d "${SOURCE_DIR}/lib" ]; then
+    cp -r "${SOURCE_DIR}/lib" "${BUILD_DIR}/"
+    echo -e "${GREEN}✓ 已复制: lib/ 目录 ($(ls "${SOURCE_DIR}/lib"/*.sh 2>/dev/null | wc -l) 个共享库)${NC}"
+fi
+
+# 复制 etc/ 配置文件目录 (hygon-cpu-list.conf, workspace-license.service)
+if [ -d "${SOURCE_DIR}/etc" ]; then
+    cp -r "${SOURCE_DIR}/etc" "${BUILD_DIR}/"
+    echo -e "${GREEN}✓ 已复制: etc/ 目录 ($(ls "${SOURCE_DIR}/etc" 2>/dev/null | wc -l) 个配置文件)${NC}"
+fi
+
+# 复制 workspace-license.sh 授权守护进程
+if [ -f "${SOURCE_DIR}/workspace-license.sh" ]; then
+    cp "${SOURCE_DIR}/workspace-license.sh" "${BUILD_DIR}/"
+    chmod +x "${BUILD_DIR}/workspace-license.sh"
+    echo -e "${GREEN}✓ 已复制: workspace-license.sh${NC}"
+fi
+
+# 复制 workspace-installer.sh 图形化安装向导
+if [ -f "${SOURCE_DIR}/workspace-installer.sh" ]; then
+    cp "${SOURCE_DIR}/workspace-installer.sh" "${BUILD_DIR}/"
+    chmod +x "${BUILD_DIR}/workspace-installer.sh"
+    echo -e "${GREEN}✓ 已复制: workspace-installer.sh${NC}"
+fi
+
 echo ""
 
 # 创建安装脚本

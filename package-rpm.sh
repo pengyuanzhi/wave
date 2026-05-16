@@ -122,9 +122,11 @@ echo -e "${BLUE}[4/6] 创建源码 tarball...${NC}"
 TEMP_DIR="${RPM_BUILD_DIR}/temp/${PACKAGE_NAME}-${VERSION}"
 mkdir -p "$TEMP_DIR"
 
-# 创建 bin 和 apps 目录
+# 创建目录结构
 mkdir -p "$TEMP_DIR/bin"
 mkdir -p "$TEMP_DIR/apps"
+mkdir -p "$TEMP_DIR/lib"
+mkdir -p "$TEMP_DIR/etc"
 
 # 复制构建的二进制文件到 bin 目录
 if [ -d "${BUILD_DIR}/bin" ]; then
@@ -148,6 +150,36 @@ elif [ -d "${SOURCE_DIR}/apps" ]; then
     cp -r "${SOURCE_DIR}/apps"/* "$TEMP_DIR/apps/" 2>/dev/null || true
     echo -e "  ${GREEN}✓ 已复制: apps/ 中的文件（从源代码）${NC}"
 fi
+
+# 复制 lib/ 共享库目录
+if [ -d "${BUILD_DIR}/lib" ]; then
+    cp -r "${BUILD_DIR}/lib"/* "$TEMP_DIR/lib/" 2>/dev/null || true
+    echo -e "  ${GREEN}✓ 已复制: lib/ 共享库${NC}"
+elif [ -d "${SOURCE_DIR}/lib" ]; then
+    cp -r "${SOURCE_DIR}/lib"/* "$TEMP_DIR/lib/" 2>/dev/null || true
+    echo -e "  ${GREEN}✓ 已复制: lib/ 共享库（从源代码）${NC}"
+fi
+
+# 复制 etc/ 配置文件目录
+if [ -d "${BUILD_DIR}/etc" ]; then
+    cp -r "${BUILD_DIR}/etc"/* "$TEMP_DIR/etc/" 2>/dev/null || true
+    echo -e "  ${GREEN}✓ 已复制: etc/ 配置文件${NC}"
+elif [ -d "${SOURCE_DIR}/etc" ]; then
+    cp -r "${SOURCE_DIR}/etc"/* "$TEMP_DIR/etc/" 2>/dev/null || true
+    echo -e "  ${GREEN}✓ 已复制: etc/ 配置文件（从源代码）${NC}"
+fi
+
+# 复制主脚本文件
+for script in workspace-launcher.sh workspace-connect.sh workspace-app.sh \
+              workspace-license.sh workspace-installer.sh workspace-config.py; do
+    if [ -f "${BUILD_DIR}/$script" ]; then
+        cp "${BUILD_DIR}/$script" "$TEMP_DIR/"
+        echo -e "  ${GREEN}✓ 已复制: ${script}${NC}"
+    elif [ -f "${SOURCE_DIR}/$script" ]; then
+        cp "${SOURCE_DIR}/$script" "$TEMP_DIR/"
+        echo -e "  ${GREEN}✓ 已复制: ${script}（从源代码）${NC}"
+    fi
+done
 
 # 复制配置文件
 if [ -f "${BUILD_DIR}/workspace.conf" ]; then
