@@ -466,6 +466,105 @@ function checkPortOpen() {
     silentThrowExit "$EC_BAD_PORT"
 }
 
+# 函数名：_detect_screen_resolution
+# 角色：自动检测当前屏幕分辨率，支持多显示器
+# 输出：格式为 "WxH"（如 "1920x1080"）
+function _detect_screen_resolution() {
+    local resolution=""
+
+    # 方法1：使用 xrandr 获取主显示器分辨率
+    if command -v xrandr &>/dev/null; then
+        # 获取当前连接且激活的主显示器分辨率
+        resolution=$(xrandr --query 2>/dev/null | grep " connected" | grep -oE '[0-9]+x[0-9]+' | head -1)
+        if [[ -n "$resolution" ]]; then
+            dprint "屏幕分辨率（xrandr）: $resolution"
+            echo "$resolution"
+            return
+        fi
+    fi
+
+    # 方法2：使用 xdpyinfo 获取屏幕尺寸
+    if command -v xdpyinfo &>/dev/null; then
+        local dims
+        dims=$(xdpyinfo 2>/dev/null | grep "dimensions:" | head -1 | grep -oE '[0-9]+x[0-9]+')
+        if [[ -n "$dims" ]]; then
+            resolution="$dims"
+            dprint "屏幕分辨率（xdpyinfo）: $resolution"
+            echo "$resolution"
+            return
+        fi
+    fi
+
+    # 方法3：回退默认值 1920x1080
+    resolution="1920x1080"
+    dprint "无法检测屏幕分辨率，使用默认值: $resolution"
+    echo "$resolution"
+}
+
+# 函数名：_detect_audio_system
+# 角色：自动检测音频系统（PulseAudio 或 PipeWire），返回 FreeRDP 音频参数
+# 输出：FreeRDP /sound 参数值（如 "sys:pulse" 或 "sys:pw"）
+function _detect_audio_system() {
+    # 检测 PipeWire（优先，更现代）
+    if command -v pw-cli &>/dev/null || command -v pipewire &>/dev/null; then
+        # PipeWire 通常通过 PulseAudio 兼容层工作，仍使用 sys:pulse
+        if command -v pipewire &>/dev/null && pgrep -x pipewire &>/dev/null; then
+            dprint "检测到 PipeWire 音频系统"
+            echo "sys:pulse"
+            return
+        fi
+    fi
+
+    # 检测 PulseAudio
+    if command -v pulseaudio &>/dev/null || command -v pactl &>/dev/null; then
+        dprint "检测到 PulseAudio 音频系统"
+        echo "sys:pulse"
+        return
+    fi
+
+    # 检测 ALSA（最低限度回退）
+    if command -v amixer &>/dev/null || [[ -d /proc/asound ]]; then
+        dprint "检测到 ALSA 音频系统（使用 alsa 后端）"
+        echo "sys:alsa"
+        return
+    fi
+
+    # 无音频系统，不启用音频
+    dprint "未检测到音频系统，跳过音频重定向"
+    echo ""
+}
+
+# 函数名：_detect_desktop_path
+# 角色：检测用户桌面路径（支持中文桌面路径如 ~/桌面/）
+# 输出：桌面目录的绝对路径
+function _detect_desktop_path() {
+    local desktop_path=""
+
+    # 方法1：使用 xdg-user-dir（支持本地化路径，如 ~/桌面/）
+    if command -v xdg-user-dir &>/dev/null; then
+        desktop_path=$(xdg-user-dir DESKTOP 2>/dev/null)
+    fi
+
+    # 方法2：回退到 ~/Desktop
+    if [[ -z "$desktop_path" ]] || [[ ! -d "$desktop_path" ]]; then
+        desktop_path="$HOME/Desktop"
+    fi
+
+    # 方法3：检查中文路径 ~/桌面
+    if [[ ! -d "$desktop_path" ]]; then
+        desktop_path="$HOME/桌面"
+    fi
+
+    # 验证路径存在
+    if [[ -d "$desktop_path" ]]; then
+        dprint "桌面路径: $desktop_path"
+        echo "$desktop_path"
+    else
+        dprint "未找到桌面目录，跳过桌面驱动映射"
+        echo ""
+    fi
+}
+
 # 函数名：runCommand
 # 角色：运行命令（带自动重试：RemoteApp 失败时自动预登录后重试）
 function runCommand() {
@@ -497,9 +596,42 @@ function runCommand() {
             fi
         done
     else
-        # 使用默认驱动映射
+        # 使用默认驱动映射（含桌面路径，支持中文路径如 ~/桌面/）
         DRIVE_ARGS=" /drive:LinuxHome,$HOME /drive:Workspace,${SCRIPT_DIR_PATH}"
-        dprint "使用默认驱动映射"
+
+        # DT-004：映射用户桌面目录，便于文件拖拽传输
+        local desktop_dir
+        desktop_dir=$(_detect_desktop_path)
+        if [[ -n "$desktop_dir" && -d "$desktop_dir" ]]; then
+            DRIVE_ARGS+=" /drive:Desktop,${desktop_dir}"
+            dprint "桌面驱动映射: Desktop -> ${desktop_dir}"
+        fi
+
+        dprint "使用默认驱动映射（含桌面）"
+    fi
+
+    # RD-009：自动检测屏幕分辨率
+    local SCREEN_RES
+    SCREEN_RES=$(_detect_screen_resolution)
+
+    # RD-010：自动检测音频系统
+    local AUDIO_SYSTEM
+    AUDIO_SYSTEM=$(_detect_audio_system)
+    local AUDIO_ARGS=""
+    if [[ -n "$AUDIO_SYSTEM" ]]; then
+        AUDIO_ARGS="/audio-mode:0 /sound:${AUDIO_SYSTEM}"
+    fi
+
+    # 检测多显示器
+    local MONITOR_ARGS=""
+    if command -v xrandr &>/dev/null; then
+        local monitor_count
+        monitor_count=$(xrandr --query 2>/dev/null | grep -c " connected" || echo 0)
+        if [[ "$monitor_count" -gt 1 ]]; then
+            # 多显示器：使用 /multimon 而非固定 /size
+            MONITOR_ARGS="/multimon"
+            dprint "检测到 ${monitor_count} 个显示器，启用多显示器模式"
+        fi
     fi
 
     # 最大重试次数（第一次尝试 + 重试）
@@ -518,7 +650,15 @@ function runCommand() {
         ${RDP_PASSWORD_ARG} \
         /app:program:"$WIN_EXECUTABLE" \
         ${DRIVE_ARGS} \
-        +clipboard >>"$LOG_PATH" 2>&1 &
+        +clipboard \
+        /gfx:AVC444 \
+        /gfx-h264:AVC444 \
+        /network:auto \
+        +auto-reconnect \
+        /size:"$SCREEN_RES" \
+        ${MONITOR_ARGS} \
+        ${AUDIO_ARGS} \
+        /printer >>"$LOG_PATH" 2>&1 &
 
         CLIENT_PID=$!
 
