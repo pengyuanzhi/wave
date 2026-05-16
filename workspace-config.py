@@ -20,11 +20,12 @@ if os.geteuid() == 0:
     os.environ['XDG_RUNTIME_DIR'] = '/run/user/0'
 
 try:
-    from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
-                                    QHBoxLayout, QLabel, QLineEdit, QSpinBox, 
+    from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+                                    QHBoxLayout, QLabel, QLineEdit, QSpinBox,
                                     QPushButton, QMessageBox, QStatusBar,
                                     QGroupBox, QFrame, QDialog, QComboBox,
-                                    QListWidget, QFileDialog, QScrollArea)
+                                    QListWidget, QFileDialog, QScrollArea,
+                                    QCheckBox, QTabWidget)
     from PyQt5.QtCore import Qt
     from PyQt5.QtGui import QFont
 except ImportError:
@@ -50,15 +51,18 @@ DEFAULT_DISK_PATH = os.path.join(WORKSPACE_DIR, "workspace-vm.qcow2")
 class VMConfigWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        
+
         self.config = {}
         self.devices = []
         self.root_element = None
         self.disks = []  # 存储多个磁盘配置
         self.disk_widgets = []  # 存储磁盘配置控件
-        
+        self.is_admin = True  # 默认管理员权限，启动时检查
+        self.warning_banner = None  # 只读模式警告横幅
+
         self.init_ui()
         self.load_config()
+        self.check_permission()  # 启动时检查权限
     
     def init_ui(self):
         """初始化界面"""
@@ -114,6 +118,16 @@ class VMConfigWindow(QMainWindow):
         
         memory_group.setLayout(memory_layout)
         main_layout.addWidget(memory_group)
+
+        # 推荐配置按钮 (VM-002)
+        recommend_layout = QHBoxLayout()
+        recommend_button = QPushButton("推荐配置")
+        recommend_button.setStyleSheet("background-color: #FF9800; color: white; font-weight: bold;")
+        recommend_button.setMaximumWidth(120)
+        recommend_button.clicked.connect(self.recommend_config)
+        recommend_layout.addWidget(recommend_button)
+        recommend_layout.addStretch()
+        main_layout.addLayout(recommend_layout)
         
         # 磁盘配置
         disk_group = QGroupBox("磁盘配置")
@@ -122,6 +136,19 @@ class VMConfigWindow(QMainWindow):
         # 磁盘数量标签
         self.disk_count_label = QLabel("磁盘数量: 0")
         disk_layout.addWidget(self.disk_count_label)
+
+        # 海光优化 Virtio 驱动复选框 (VM-003)
+        virtio_layout = QHBoxLayout()
+        self.virtio_checkbox = QCheckBox("海光优化 Virtio 驱动")
+        self.virtio_checkbox.setChecked(True)
+        self.virtio_checkbox.stateChanged.connect(self.on_virtio_toggled)
+        virtio_layout.addWidget(self.virtio_checkbox)
+
+        self.virtio_info_label = QLabel("(启用后磁盘总线将自动设为 virtio，提升海光平台 I/O 性能)")
+        self.virtio_info_label.setStyleSheet("color: #666; font-size: 11px;")
+        virtio_layout.addWidget(self.virtio_info_label)
+        virtio_layout.addStretch()
+        disk_layout.addLayout(virtio_layout)
         
         # 滚动区域（用于多个磁盘配置）
         disk_scroll = QScrollArea()
@@ -207,28 +234,82 @@ class VMConfigWindow(QMainWindow):
         
         device_group.setLayout(device_layout)
         main_layout.addWidget(device_group)
-        
+
+        # 网络配置 (VM-005)
+        network_group = QGroupBox("网络配置")
+        network_layout = QVBoxLayout()
+
+        # 网络模式选择
+        mode_layout = QHBoxLayout()
+        mode_label = QLabel("网络模式:")
+        mode_label.setMinimumWidth(100)
+        self.network_mode_combo = QComboBox()
+        self.network_mode_combo.addItems(["NAT", "Bridge"])
+        mode_layout.addWidget(mode_label)
+        mode_layout.addWidget(self.network_mode_combo)
+        mode_layout.addStretch()
+        network_layout.addLayout(mode_layout)
+
+        # 网络状态显示
+        status_layout = QHBoxLayout()
+        self.network_status_label = QLabel("当前模式: 检测中...")
+        self.network_status_label.setStyleSheet("color: #555;")
+        status_layout.addWidget(self.network_status_label)
+        status_layout.addStretch()
+        network_layout.addLayout(status_layout)
+
+        # RDP 端口状态
+        rdp_layout = QHBoxLayout()
+        self.rdp_status_label = QLabel("RDP 端口 3389: 检测中...")
+        self.rdp_status_label.setStyleSheet("color: #555;")
+        rdp_layout.addWidget(self.rdp_status_label)
+        rdp_layout.addStretch()
+        network_layout.addLayout(rdp_layout)
+
+        # 自动配置按钮
+        auto_config_layout = QHBoxLayout()
+        auto_config_button = QPushButton("自动配置")
+        auto_config_button.setStyleSheet("background-color: #2196F3; color: white;")
+        auto_config_button.setMaximumWidth(120)
+        auto_config_button.clicked.connect(self.auto_configure_network)
+        auto_config_layout.addWidget(auto_config_button)
+        auto_config_layout.addStretch()
+        network_layout.addLayout(auto_config_layout)
+
+        network_group.setLayout(network_layout)
+        main_layout.addWidget(network_group)
+
+        # 只读模式警告横幅 (权限检查用)
+        self.warning_banner = QLabel("")
+        self.warning_banner.setStyleSheet(
+            "background-color: #FFF3E0; color: #E65100; "
+            "padding: 6px; border: 1px solid #FFB74D; font-weight: bold;"
+        )
+        self.warning_banner.setAlignment(Qt.AlignCenter)
+        self.warning_banner.hide()
+        main_layout.addWidget(self.warning_banner)
+
         # 按钮区域
         button_frame = QFrame()
         button_layout = QHBoxLayout()
-        
-        save_button = QPushButton("备份配置")
-        save_button.clicked.connect(self.save_config)
-        save_button.setStyleSheet("background-color: #4CAF50; color: white;")
-        
+
+        self.save_button = QPushButton("备份配置")
+        self.save_button.clicked.connect(self.save_config)
+        self.save_button.setStyleSheet("background-color: #4CAF50; color: white;")
+
         reset_button = QPushButton("重置默认")
         reset_button.clicked.connect(self.reset_defaults)
-        
-        apply_button = QPushButton("应用配置")
-        apply_button.clicked.connect(self.apply_config)
-        apply_button.setStyleSheet("background-color: #2196F3; color: white;")
-        
+
+        self.apply_button = QPushButton("应用配置")
+        self.apply_button.clicked.connect(self.apply_config)
+        self.apply_button.setStyleSheet("background-color: #2196F3; color: white;")
+
         quit_button = QPushButton("退出")
         quit_button.clicked.connect(self.close)
-        
-        button_layout.addWidget(save_button)
+
+        button_layout.addWidget(self.save_button)
         button_layout.addWidget(reset_button)
-        button_layout.addWidget(apply_button)
+        button_layout.addWidget(self.apply_button)
         button_layout.addStretch()
         button_layout.addWidget(quit_button)
         button_frame.setLayout(button_layout)
@@ -282,6 +363,10 @@ class VMConfigWindow(QMainWindow):
         self.device_list.clear()
         for device in self.devices:
             self.device_list.addItem(device)
+
+        # 检测网络模式和 RDP 端口状态 (VM-005)
+        self.detect_network_mode()
+        self.check_rdp_port_status()
     
     def update_disk_widgets(self):
         """更新磁盘配置控件"""
@@ -345,10 +430,12 @@ class VMConfigWindow(QMainWindow):
         
         if filename:
             # 添加新的磁盘配置
+            # VM-003: Virtio 复选框选中时默认使用 virtio
+            default_bus = "virtio" if self.virtio_checkbox.isChecked() else "sata"
             new_disk = {
                 "path": filename,
                 "device": "disk",
-                "bus": "sata"
+                "bus": default_bus
             }
             self.disks.append(new_disk)
             self.update_disk_widgets()
@@ -698,7 +785,11 @@ class VMConfigWindow(QMainWindow):
                     index = widget['index']
                     if index < len(self.disks):
                         self.disks[index]['path'] = widget['path'].text().strip()
-                        self.disks[index]['bus'] = widget['bus'].currentText()
+                        # VM-003: Virtio 驱动预装 - 复选框选中时强制使用 virtio
+                        if self.virtio_checkbox.isChecked():
+                            self.disks[index]['bus'] = 'virtio'
+                        else:
+                            self.disks[index]['bus'] = widget['bus'].currentText()
                 
                 # 更新 XML 中的磁盘配置
                 self.update_disk_config_xml(devices_elem)
@@ -1030,6 +1121,270 @@ class VMConfigWindow(QMainWindow):
     def setStatus(self, message):
         """设置状态栏"""
         self.status_bar.showMessage(message)
+
+    # ==================== VM-002: 智能参数推荐 ====================
+
+    def recommend_config(self):
+        """根据硬件检测结果推荐虚拟机配置参数"""
+        try:
+            # 检测 CPU 核心数
+            result = subprocess.run(['nproc'], capture_output=True, text=True)
+            if result.returncode != 0:
+                QMessageBox.warning(self, "检测失败", "无法检测 CPU 核心数")
+                return
+            cpu_cores = int(result.stdout.strip())
+
+            # 检测内存大小 (KB)
+            result = subprocess.run(['free', '-k'], capture_output=True, text=True)
+            if result.returncode != 0:
+                QMessageBox.warning(self, "检测失败", "无法检测内存大小")
+                return
+            # 解析 free -k 输出: 第二行 "Mem:" 的第二个字段是总量
+            lines = result.stdout.strip().split('\n')
+            mem_line = None
+            for line in lines:
+                if line.startswith('Mem:'):
+                    mem_line = line
+                    break
+            if mem_line is None:
+                QMessageBox.warning(self, "检测失败", "无法解析内存信息")
+                return
+            total_ram_kb = int(mem_line.split()[1])
+            total_ram_mb = total_ram_kb // 1024
+
+            # 计算推荐值
+            # vCPU = max(2, min(16, cores * 0.75))
+            recommended_vcpu = max(2, min(16, int(cpu_cores * 0.75)))
+            # RAM = max(2048, total_ram_mb * 0.6)
+            recommended_ram = max(2048, int(total_ram_mb * 0.6))
+            # RAM 向上取整到 512 的倍数
+            recommended_ram = ((recommended_ram + 511) // 512) * 512
+
+            # 显示确认对话框
+            message = (
+                f"检测到系统硬件:\n"
+                f"  CPU 核心数: {cpu_cores}\n"
+                f"  内存总量: {total_ram_mb} MB\n\n"
+                f"推荐虚拟机配置:\n"
+                f"  vCPU: {recommended_vcpu} 核心\n"
+                f"  内存: {recommended_ram} MB\n"
+                f"  磁盘总线: virtio\n\n"
+                f"是否应用推荐配置?"
+            )
+            reply = QMessageBox.question(
+                self, "推荐配置", message,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
+            )
+
+            if reply == QMessageBox.Yes:
+                self.cpus_spin.setValue(recommended_vcpu)
+                self.memory_spin.setValue(recommended_ram)
+                # 推荐 virtio 总线
+                if self.virtio_checkbox.isChecked():
+                    self.apply_virtio_to_all_disks()
+                self.setStatus(f"已应用推荐配置: {recommended_vcpu} CPU, {recommended_ram} MB 内存")
+                QMessageBox.information(
+                    self, "完成",
+                    f"推荐配置已应用:\n"
+                    f"  CPU: {recommended_vcpu} 核心\n"
+                    f"  内存: {recommended_ram} MB\n"
+                    f"  磁盘总线: virtio"
+                )
+
+        except ValueError as e:
+            QMessageBox.critical(self, "错误", f"解析硬件信息失败: {e}")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"检测硬件失败: {e}")
+
+    # ==================== VM-003: Virtio 驱动预装 ====================
+
+    def on_virtio_toggled(self, state):
+        """Virtio 驱动复选框状态改变"""
+        checked = state == Qt.Checked
+        if checked:
+            self.virtio_info_label.setText("(已启用海光优化 Virtio 驱动，磁盘总线将自动设为 virtio)")
+            self.apply_virtio_to_all_disks()
+            self.setStatus("已启用海光优化 Virtio 驱动")
+        else:
+            self.virtio_info_label.setText("(未启用 Virtio 优化，磁盘总线可手动选择)")
+            self.setStatus("已关闭海光优化 Virtio 驱动")
+
+    def apply_virtio_to_all_disks(self):
+        """将所有磁盘的总线类型设为 virtio"""
+        for widget in self.disk_widgets:
+            widget['bus'].setCurrentText("virtio")
+        # 更新 self.disks 中的总线配置
+        for disk in self.disks:
+            disk['bus'] = 'virtio'
+
+    # ==================== VM-005: 网络自动配置 ====================
+
+    def auto_configure_network(self):
+        """自动配置网络"""
+        self.setStatus("正在自动配置网络...")
+        try:
+            # 获取选中的网络模式
+            selected_mode = self.network_mode_combo.currentText().lower()
+            env = os.environ.copy()
+            # 设置 NET_MODE 环境变量供脚本参考
+            env['NET_MODE'] = selected_mode
+
+            script_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+            network_sh = os.path.join(script_dir, 'network.sh')
+
+            if not os.path.exists(network_sh):
+                QMessageBox.warning(
+                    self, "文件缺失",
+                    f"网络配置脚本不存在:\n{network_sh}\n\n请检查安装是否完整。"
+                )
+                self.setStatus("网络配置失败: 脚本文件缺失")
+                return
+
+            # 调用 net_auto_configure
+            cmd = f'source "{network_sh}" && net_auto_configure'
+            result = subprocess.run(
+                ['bash', '-c', cmd],
+                capture_output=True, text=True, env=env
+            )
+
+            output = result.stdout.strip() if result.stdout else ""
+            error_output = result.stderr.strip() if result.stderr else ""
+
+            if result.returncode == 0:
+                # 解析输出获取最终网络模式
+                final_mode = "nat"
+                for line in output.split('\n'):
+                    if '使用模式:' in line:
+                        if 'bridge' in line.lower():
+                            final_mode = "bridge"
+                        break
+
+                # 更新界面状态
+                self.network_mode_combo.setCurrentText(final_mode.upper())
+                self.network_status_label.setText(f"当前模式: {final_mode.upper()} (已配置)")
+                self.network_status_label.setStyleSheet("color: #2E7D32; font-weight: bold;")
+
+                # 检查 3389 端口状态
+                self.check_rdp_port_status()
+
+                QMessageBox.information(
+                    self, "网络配置完成",
+                    f"网络自动配置成功!\n\n"
+                    f"模式: {final_mode.upper()}\n"
+                    f"RDP 端口 3389: 已放行\n\n"
+                    f"详细信息:\n{output[-500:]}"
+                )
+                self.setStatus(f"网络配置完成: {final_mode.upper()}")
+            else:
+                self.network_status_label.setText("配置失败")
+                self.network_status_label.setStyleSheet("color: #C62828; font-weight: bold;")
+                QMessageBox.warning(
+                    self, "网络配置失败",
+                    f"网络自动配置失败:\n\n{error_output[-500:]}\n\n输出:\n{output[-500:]}"
+                )
+                self.setStatus("网络配置失败")
+
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"网络配置异常: {e}")
+            self.setStatus("网络配置异常")
+
+    def check_rdp_port_status(self):
+        """检查 RDP 3389 端口状态"""
+        try:
+            result = subprocess.run(
+                ['bash', '-c', 'ss -tlnp 2>/dev/null | grep ":3389 " || echo "NOT_LISTENING"'],
+                capture_output=True, text=True
+            )
+            if "NOT_LISTENING" in result.stdout:
+                self.rdp_status_label.setText("RDP 端口 3389: 未监听")
+                self.rdp_status_label.setStyleSheet("color: #E65100;")
+            else:
+                self.rdp_status_label.setText("RDP 端口 3389: 已监听")
+                self.rdp_status_label.setStyleSheet("color: #2E7D32; font-weight: bold;")
+        except Exception:
+            self.rdp_status_label.setText("RDP 端口 3389: 检测失败")
+            self.rdp_status_label.setStyleSheet("color: #C62828;")
+
+    def detect_network_mode(self):
+        """检测当前网络模式"""
+        try:
+            script_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+            network_sh = os.path.join(script_dir, 'network.sh')
+
+            if not os.path.exists(network_sh):
+                self.network_status_label.setText("当前模式: 无法检测 (脚本缺失)")
+                return
+
+            cmd = f'source "{network_sh}" && net_detect_mode'
+            result = subprocess.run(
+                ['bash', '-c', cmd],
+                capture_output=True, text=True
+            )
+
+            if result.returncode == 0:
+                output_lines = [l for l in result.stdout.strip().split('\n') if l.strip() in ('bridge', 'nat')]
+                if output_lines:
+                    mode = output_lines[-1].strip().upper()
+                    self.network_mode_combo.setCurrentText(mode)
+                    self.network_status_label.setText(f"当前模式: {mode}")
+                    self.network_status_label.setStyleSheet("color: #2E7D32;")
+                else:
+                    self.network_status_label.setText("当前模式: 未知")
+            else:
+                self.network_status_label.setText("当前模式: 检测失败")
+        except Exception:
+            self.network_status_label.setText("当前模式: 检测失败")
+
+    # ==================== 权限检查 ====================
+
+    def check_permission(self):
+        """启动时检查管理员权限"""
+        try:
+            script_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+            permission_sh = os.path.join(script_dir, 'permission.sh')
+
+            if not os.path.exists(permission_sh):
+                # 脚本不存在，默认管理员模式
+                self.is_admin = True
+                return
+
+            cmd = f'source "{permission_sh}" && perm_require_admin'
+            result = subprocess.run(
+                ['bash', '-c', cmd],
+                capture_output=True, text=True
+            )
+
+            if result.returncode == 0:
+                self.is_admin = True
+                self.warning_banner.hide()
+            else:
+                self.is_admin = False
+                self._set_readonly_mode()
+
+        except Exception:
+            # 权限检查异常时，默认为管理员模式
+            self.is_admin = True
+
+    def _set_readonly_mode(self):
+        """设置为只读模式"""
+        # 显示警告横幅
+        self.warning_banner.setText(
+            "只读模式 - 当前用户不是管理员，无法保存或应用配置。"
+            "请使用管理员账户运行以获取完整权限。"
+        )
+        self.warning_banner.show()
+
+        # 禁用保存和应用按钮
+        self.save_button.setEnabled(False)
+        self.save_button.setStyleSheet(
+            "background-color: #BDBDBD; color: #757575;"
+        )
+        self.apply_button.setEnabled(False)
+        self.apply_button.setStyleSheet(
+            "background-color: #BDBDBD; color: #757575;"
+        )
+
+        self.setStatus("只读模式 (非管理员)")
 
 class USBDeviceDialog(QDialog):
     def __init__(self, usb_devices, parent=None):
