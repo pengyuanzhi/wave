@@ -29,6 +29,20 @@ readonly SCRIPT_DIR_PATH="${WORKSPACE_DIR:-/opt/workspace}"
 readonly APPDATA_PATH="${SCRIPT_DIR_PATH}/apps"
 # 配置文件路径
 readonly CONFIG_PATH="${SCRIPT_DIR_PATH}/workspace.conf"
+
+# 加载共享库 (硬件检测、License 校验、结构化日志)
+# shellcheck source=lib/hardware.sh
+if [[ -f "${SCRIPT_DIR_PATH}/lib/hardware.sh" ]]; then
+    source "${SCRIPT_DIR_PATH}/lib/hardware.sh"
+fi
+# shellcheck source=lib/license.sh
+if [[ -f "${SCRIPT_DIR_PATH}/lib/license.sh" ]]; then
+    source "${SCRIPT_DIR_PATH}/lib/license.sh"
+fi
+# shellcheck source=lib/logger.sh
+if [[ -f "${SCRIPT_DIR_PATH}/lib/logger.sh" ]]; then
+    source "${SCRIPT_DIR_PATH}/lib/logger.sh"
+fi
 # 最后运行时间
 readonly LASTRUN_PATH="${APPDATA_PATH}/lastrun"
 # 日志文件
@@ -152,38 +166,47 @@ function silentThrowExit() {
     case "$ERR_CODE" in
         "$EC_MISSING_CONFIG")
             dprint "ERROR: 配置文件缺失: $CONFIG_PATH"
+            log_error "error" "配置文件缺失: $CONFIG_PATH"
             ERROR_MSG="错误: 配置文件缺失\n\n请检查配置文件是否存在:\n$CONFIG_PATH"
             ;;
         "$EC_MISSING_CLIENT")
             dprint "ERROR: 客户端工具未安装"
+            log_error "error" "客户端工具未安装"
             ERROR_MSG="错误: 客户端工具未安装\n\n请安装 xfreerdp:\nsudo apt-get install freerdp2-x11"
             ;;
         "$EC_NOT_IN_GROUP")
             dprint "ERROR: 用户组权限不足"
+            log_error "error" "用户组权限不足"
             ERROR_MSG="错误: 用户组权限不足\n\n请确保用户在 libvirt 和 kvm 组中"
             ;;
         "$EC_FAIL_START")
             dprint "ERROR: 服务启动失败"
+            log_error "error" "服务启动失败"
             ERROR_MSG="错误: 服务启动失败\n\n请检查虚拟机状态和配置"
             ;;
         "$EC_BAD_PORT")
             dprint "ERROR: 连接端口不可达: $WS_PORT"
+            log_error "error" "连接端口不可达: $WS_PORT (IP: $WS_IP)"
             ERROR_MSG="错误: 无法连接到虚拟机\n\n端口: $WS_PORT\nIP: $WS_IP\n\n请检查虚拟机是否正在运行"
             ;;
         "$EC_UNSUPPORTED_APP")
             dprint "ERROR: 不支持的应用程序"
+            log_error "error" "不支持的应用程序"
             ERROR_MSG="错误: 不支持的应用程序\n\n请使用 ./workspace-app.sh list 查看可用应用"
             ;;
         "$EC_INVALID_FLAVOR")
             dprint "ERROR: 无效的后端类型: $WAFLAVOR"
+            log_error "error" "无效的后端类型: $WAFLAVOR"
             ERROR_MSG="错误: 无效的后端类型: $WAFLAVOR"
             ;;
         "$EC_NO_DISPLAY")
             dprint "ERROR: 未在 X11 图形环境中运行"
+            log_error "error" "未在 X11 图形环境中运行"
             ERROR_MSG="错误: 未在 X11 图形环境中运行\n\n解决方案:\n1. 在本地桌面环境中运行\n2. 确保已登录到图形会话\n3. 如果通过 SSH 连接，使用 -X 参数: ssh -X user@host"
             ;;
         *)
             dprint "ERROR: 未知错误代码 $ERR_CODE"
+            log_error "error" "未知错误代码 $ERR_CODE"
             ERROR_MSG="错误: 未知错误 ($ERR_CODE)"
             ;;
     esac
@@ -235,12 +258,14 @@ function loadConfig() {
         # shellcheck source=/dev/null
         source "$CONFIG_PATH"
         dprint "配置加载完成"
+        log_info "app" "配置加载完成 (VM: $VM_NAME, IP: ${WS_IP:-动态})"
         if [ -z "$WS_IP" ] || [ -z "$WS_USER" ] || [ -z "$WS_PASS" ]; then
             silentThrowExit $EC_MISSING_CONFIG
         fi
         # 验证虚拟机名称
         if [ -z "$VM_NAME" ]; then
             dprint "警告: VM_NAME 未配置，使用默认值 WorkspaceVM"
+            log_warn "app" "VM_NAME 未配置，使用默认值 WorkspaceVM"
             VM_NAME="WorkspaceVM"
         fi
         # 验证端口（静默设置默认值）
@@ -299,16 +324,19 @@ function checkVMRunning() {
     if virsh list --all --name | grep -Fxq "$VM_NAME"; then
         if virsh list --state-shutoff --name | grep -Fxq "$VM_NAME"; then
             dprint "VM 已关机. 启动中..."
+            log_info "vm" "VM 已关机，启动中: $VM_NAME"
             virsh start "$VM_NAME" &>/dev/null || EXIT_STATUS=$EC_FAIL_START
             NEEDED_BOOT=true
         elif virsh list --state-paused --name | grep -Fxq "$VM_NAME"; then
             dprint "VM 已暂停. 恢复中..."
+            log_info "vm" "VM 已暂停，恢复中: $VM_NAME"
             virsh resume "$VM_NAME" &>/dev/null || EXIT_STATUS=$EC_FAIL_RESUME
         elif virsh list --state-other --name | grep -Fxq "$VM_NAME"; then
             local DOM_STATE
             DOM_STATE=$(virsh domstate "$VM_NAME" 2>/dev/null)
             if [[ "$DOM_STATE" == "in shutdown" ]]; then
                 dprint "VM 正在关闭. 等待关闭完成后重启..."
+                log_info "vm" "VM 正在关闭，等待完成后重启: $VM_NAME"
                 EXIT_STATUS=$EC_SD_TIMEOUT
                 while (( TIME_ELAPSED < TIME_LIMIT )); do
                     if virsh list --state-shutoff --name | grep -Fxq "$VM_NAME"; then
@@ -323,20 +351,24 @@ function checkVMRunning() {
                 done
             elif [[ "$DOM_STATE" == "crashed" ]]; then
                 dprint "VM 崩溃. 销毁并重启..."
+                log_error "vm" "VM 崩溃，销毁并重启: $VM_NAME"
                 virsh destroy "$VM_NAME" &>/dev/null || EXIT_STATUS=$EC_FAIL_DESTROY
                 if [ "$EXIT_STATUS" -eq 0 ]; then
                     dprint "VM 已销毁. 启动中..."
+                    log_info "vm" "VM 已销毁，重新启动: $VM_NAME"
                     virsh start "$VM_NAME" &>/dev/null || EXIT_STATUS=$EC_FAIL_START
                     NEEDED_BOOT=true
                 fi
             elif [[ "$DOM_STATE" == "dying" ]]; then
                 dprint "VM 异常关闭. 等待..."
+                log_warn "vm" "VM 异常关闭 (dying)，等待: $VM_NAME"
                 EXIT_STATUS=$EC_DIE_TIMEOUT
                 while (( TIME_ELAPSED < TIME_LIMIT )); do
                     DOM_STATE=$(virsh domstate "$VM_NAME" 2>/dev/null)
                     if [[ "$DOM_STATE" == "crashed" ]]; then
                         EXIT_STATUS=0
                         dprint "VM 崩溃. 销毁并重启..."
+                        log_error "vm" "VM 崩溃 (dying->crashed)，销毁并重启: $VM_NAME"
                         virsh destroy "$VM_NAME" &>/dev/null || EXIT_STATUS=$EC_FAIL_DESTROY
                         if [ "$EXIT_STATUS" -eq 0 ]; then
                             virsh start "$VM_NAME" &>/dev/null || EXIT_STATUS=$EC_FAIL_START
@@ -355,11 +387,13 @@ function checkVMRunning() {
                 done
             elif [[ "$DOM_STATE" == "pmsuspended" ]]; then
                 dprint "VM 已挂起. 恢复中..."
+                log_info "vm" "VM 已挂起 (pmsuspended)，恢复中: $VM_NAME"
                 virsh resume "$VM_NAME" &>/dev/null || EXIT_STATUS=$EC_FAIL_RESUME
             fi
         fi
     else
         EXIT_STATUS=$EC_NOT_EXIST
+        log_error "vm" "VM 不存在: $VM_NAME"
     fi
 
     [ "$EXIT_STATUS" -ne 0 ] && silentThrowExit "$EXIT_STATUS"
@@ -376,6 +410,7 @@ function checkVMRunning() {
             if virsh list --state-running --name | grep -Fxq "$VM_NAME"; then
                 if [ -n "$WS_IP" ] && timeout 1 bash -c ">/dev/tcp/$WS_IP/$WS_PORT" 2>/dev/null; then
                     dprint "VM 已就绪 (IP: $WS_IP)"
+                    log_info "vm" "VM 已就绪 (IP: $WS_IP, 端口: $WS_PORT)"
                     sleep 10 # 额外缓冲，等待 Windows 完成初始化
                     break
                 fi
@@ -640,6 +675,7 @@ function runCommand() {
 
     while [ $attempt -le $max_attempts ]; do
         dprint "启动应用 (尝试 $attempt/$max_attempts): $WIN_EXECUTABLE"
+        log_info "app" "启动应用 (尝试 $attempt/$max_attempts): $WIN_EXECUTABLE"
         local start_time
         start_time=$(date +%s)
 
@@ -671,6 +707,7 @@ function runCommand() {
             local duration=$((end_time - start_time))
             rm -f "${APPDATA_PATH}/Process_${CLIENT_PID}.cproc"
             dprint "会话结束 (退出码: $exit_code, 运行: ${duration}秒)"
+            log_info "app" "会话结束 (退出码: $exit_code, 运行: ${duration}秒)"
 
             # 运行超过 5 秒说明连接成功，用户正常关闭应用，不重试
             if [ "$duration" -gt 5 ]; then
@@ -685,6 +722,7 @@ function runCommand() {
 
             # 快速失败（< 5秒）：连接失败，可能是无已存在的 Windows 会话
             dprint "RemoteApp 快速失败 (${duration}秒)，执行预登录后重试..."
+            log_warn "app" "RemoteApp 快速失败 (${duration}秒)，执行预登录后重试"
             doPreLogin
         fi
 
@@ -801,6 +839,7 @@ function checkIdle() {
 
         if [ "$SUSPEND_VM" -eq 1 ]; then
             dprint "空闲超时. 挂起虚拟机."
+            log_info "vm" "空闲超时，挂起虚拟机: $VM_NAME"
             virsh suspend "$VM_NAME" &>/dev/null
         fi
     fi
@@ -835,9 +874,11 @@ function timeSync() {
 ### MAIN LOGIC ###
 mkdir -p "$APPDATA_PATH"
 dprint "=== 启动器开始 ==="
+log_info "app" "启动器开始"
 
 earlyDispatch "$@"
 dprint "参数: $*"
+log_info "app" "启动参数: $*"
 
 # 只有在文件不存在时才创建默认配置
 if [ ! -f "$CONFIG_PATH" ]; then
@@ -857,6 +898,20 @@ EOF
 fi
 
 loadConfig
+
+# MO-001: 初始化结构化日志系统
+if declare -f log_init &>/dev/null; then
+    log_init
+fi
+
+# HW-001: 硬件检测 — 检测 CPU 信息并记录日志
+if declare -f hw_detect_cpu &>/dev/null; then
+    hw_detect_cpu &>/dev/null
+    if [[ -n "${HW_CPU_MODEL:-}" ]]; then
+        log_info "hardware" "CPU: ${HW_CPU_MODEL}, 核心: ${HW_CPU_CORES:-?}, 频率: ${HW_CPU_FREQ:-?}MHz, 海光代数: ${HW_CPU_GEN:-?}, 虚拟化: ${HW_VIRT_ENABLED:-?}"
+    fi
+fi
+
 getClientCommand
 cleanProcesses
 
@@ -876,6 +931,16 @@ if [[ ! -z "$WS_ASKPASS" ]]; then
     unset RDP_PASSWORD_ARG
 fi
 
+# LC-004: 第一层 License 校验 — 虚拟机启动前检查
+if declare -f license_check &>/dev/null; then
+    if ! license_check; then
+        log_error "license" "License 校验失败，拒绝启动虚拟机"
+        echo "错误: License 校验失败，请检查授权状态" >&2
+        exit 1
+    fi
+    log_info "license" "License 校验通过 (虚拟机启动前)"
+fi
+
 # 后端处理
 if [ "$WAFLAVOR" = "libvirt" ]; then
     checkVMRunning
@@ -886,6 +951,27 @@ fi
 checkPortOpen
 timeSync
 
+# LC-004: 第二层 License 校验 — 应用启动前检查
+if declare -f license_check &>/dev/null; then
+    if ! license_check; then
+        log_error "license" "License 校验失败，拒绝启动应用"
+        echo "错误: License 校验失败，请检查授权状态" >&2
+        exit 1
+    fi
+    log_info "license" "License 校验通过 (应用启动前)"
+
+    # 检查应用数量限制
+    if declare -f license_get_app_limit &>/dev/null; then
+        _app_limit=$(license_get_app_limit)
+        if [[ "$_app_limit" != "-1" && "$_app_limit" -le 0 ]]; then
+            log_error "license" "应用数量限制为 0，无法启动应用"
+            echo "错误: License 应用数量限制已用尽，请联系供应商升级" >&2
+            exit 1
+        fi
+        log_info "license" "应用数量限制: ${_app_limit} (-1=无限制)"
+    fi
+fi
+
 runCommand "$@"
 
 if [[ "$AUTOPAUSE" == "on" ]]; then
@@ -893,3 +979,4 @@ if [[ "$AUTOPAUSE" == "on" ]]; then
 fi
 
 dprint "=== 启动器结束 ==="
+log_info "app" "启动器结束"
