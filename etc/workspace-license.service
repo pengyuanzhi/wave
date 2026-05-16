@@ -1,0 +1,22 @@
+[Unit]
+Description=Workspace License Service
+Documentation=man:systemd(1)
+After=network.target libvirtd.service
+
+[Service]
+Type=simple
+ExecStart=/opt/workspace/workspace-license.sh
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+# 安全加固
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/workspace/.license /opt/workspace/logs /var/run
+NoNewPrivileges=no
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
