@@ -21,14 +21,14 @@ readonly EC_INVALID_FLAVOR=15
 readonly EC_NO_DISPLAY=16
 
 # PATHS
-# 工作区根目录（固定路径，可通过环境变量 WORKSPACE_DIR 覆盖）
+# 工作区根目录（固定路径，可通过环境变量 WAVE_DIR 覆盖）
 # shellcheck disable=SC2155
-readonly SCRIPT_DIR_PATH="${WORKSPACE_DIR:-/opt/workspace}"
+readonly SCRIPT_DIR_PATH="${WAVE_DIR:-/opt/wave}"
 
 # 应用数据目录
 readonly APPDATA_PATH="${SCRIPT_DIR_PATH}/apps"
 # 配置文件路径
-readonly CONFIG_PATH="${SCRIPT_DIR_PATH}/workspace.conf"
+readonly CONFIG_PATH="${SCRIPT_DIR_PATH}/wave.conf"
 
 # 加载共享库 (硬件检测、License 校验、结构化日志)
 # shellcheck source=lib/hardware.sh
@@ -46,13 +46,13 @@ fi
 # 最后运行时间
 readonly LASTRUN_PATH="${APPDATA_PATH}/lastrun"
 # 日志文件
-readonly LOG_PATH="${APPDATA_PATH}/workspace-launcher.log"
+readonly LOG_PATH="${APPDATA_PATH}/wave-launcher.log"
 # 活动检测与休眠标记
 readonly SLEEP_DETECT_PATH="${APPDATA_PATH}/last_activity"
 readonly SLEEP_MARKER="${APPDATA_PATH}/sleep_marker"
 
 # OTHER
-readonly CONTAINER_NAME="WorkspaceContainer"
+readonly CONTAINER_NAME="WaveContainer"
 # 默认端口，可被配置文件覆盖
 WS_PORT=3389
 readonly DOCKER_IP="127.0.0.1"
@@ -67,7 +67,7 @@ WS_PASS=""
 WS_ASKPASS=""
 WS_DOMAIN=""
 WS_IP=""
-VM_NAME="WorkspaceVM"
+VM_NAME="WaveVM"
 WAFLAVOR="libvirt" # 默认为 libvirt
 
 # 客户端配置
@@ -97,7 +97,7 @@ function cleanProcesses() {
         cproc="${cproc#Process_}"
         cproc="${cproc%.cproc}"
         if [[ "$cproc" =~ ^[0-9]+$ ]]; then
-            if [[ ! -d "/proc/$cproc" ]] || [[ ! -r "/proc/$cproc/comm" ]] || [[ $(<"/proc/$cproc/comm") != *xfreerdp* ]]; then
+            if [[ ! -d "/proc/$cproc" ]] || [[ ! -r "/proc/$cproc/comm" ]] || [[ $(<"/proc/$cproc/comm") != *wave-rdp* ]]; then
                 rm -- "$proc_file" &>/dev/null
                 dprint "清理残留: $proc_file"
             fi
@@ -172,7 +172,7 @@ function silentThrowExit() {
         "$EC_MISSING_CLIENT")
             dprint "ERROR: 客户端工具未安装"
             log_error "error" "客户端工具未安装"
-            ERROR_MSG="错误: 客户端工具未安装\n\n请安装 xfreerdp:\nsudo apt-get install freerdp2-x11"
+            ERROR_MSG="错误: 客户端工具未安装\n\n请重新安装 Wave 工具包"
             ;;
         "$EC_NOT_IN_GROUP")
             dprint "ERROR: 用户组权限不足"
@@ -192,7 +192,7 @@ function silentThrowExit() {
         "$EC_UNSUPPORTED_APP")
             dprint "ERROR: 不支持的应用程序"
             log_error "error" "不支持的应用程序"
-            ERROR_MSG="错误: 不支持的应用程序\n\n请使用 ./workspace-app.sh list 查看可用应用"
+            ERROR_MSG="错误: 不支持的应用程序\n\n请使用 ./wave-app.sh list 查看可用应用"
             ;;
         "$EC_INVALID_FLAVOR")
             dprint "ERROR: 无效的后端类型: $WAFLAVOR"
@@ -240,7 +240,7 @@ function dprint() {
 function printHelp() {
     local script_name
     script_name="$(basename "$0")"
-    echo "Workspace Launcher 脚本"
+    echo "Wave Launcher 脚本"
     echo "用法: $script_name [选项] [应用]"
     echo "选项:"
     echo "  help     显示此帮助信息"
@@ -264,9 +264,9 @@ function loadConfig() {
         fi
         # 验证虚拟机名称
         if [ -z "$VM_NAME" ]; then
-            dprint "警告: VM_NAME 未配置，使用默认值 WorkspaceVM"
-            log_warn "app" "VM_NAME 未配置，使用默认值 WorkspaceVM"
-            VM_NAME="WorkspaceVM"
+            dprint "警告: VM_NAME 未配置，使用默认值 WaveVM"
+            log_warn "app" "VM_NAME 未配置，使用默认值 WaveVM"
+            VM_NAME="WaveVM"
         fi
         # 验证端口（静默设置默认值）
         if [ -z "$WS_PORT" ]; then
@@ -278,26 +278,29 @@ function loadConfig() {
 }
 
 # 函数名：getClientCommand
-# 角色：获取客户端命令（优先使用与 workspace-connect 相同的二进制）
+# 角色：获取客户端命令（使用 wave-rdp）
 function getClientCommand() {
-    local CLIENT_MAJOR_VERSION=""
-
-    # 优先使用 /usr/local/bin/xfreerdp（与 workspace-connect 一致）
-    if [ -x "/usr/local/bin/xfreerdp" ]; then
-        CLIENT_COMMAND="/usr/local/bin/xfreerdp"
-        dprint "使用 /usr/local/bin/xfreerdp"
+    # 优先使用 wave 内置的 wave-rdp
+    if [ -x "${SCRIPT_DIR_PATH}/bin/wave-rdp" ]; then
+        CLIENT_COMMAND="${SCRIPT_DIR_PATH}/bin/wave-rdp"
+        dprint "使用 ${SCRIPT_DIR_PATH}/bin/wave-rdp"
         return
     fi
 
-    # 回退到 PATH 上的 xfreerdp
-    if command -v xfreerdp &>/dev/null; then
-        CLIENT_COMMAND="xfreerdp"
+    if [ -x "/usr/bin/wave-rdp" ]; then
+        CLIENT_COMMAND="/usr/bin/wave-rdp"
+        dprint "使用 /usr/bin/wave-rdp"
+        return
+    fi
+
+    if command -v wave-rdp &>/dev/null; then
+        CLIENT_COMMAND="wave-rdp"
         return
     fi
 
     # 检查 flatpak
     if command -v flatpak &>/dev/null && flatpak list --columns=application | grep -q "^com.freerdp.FreeRDP$"; then
-        CLIENT_COMMAND="flatpak run --command=xfreerdp com.freerdp.FreeRDP"
+        CLIENT_COMMAND="flatpak run --command=wave-rdp com.freerdp.FreeRDP"
         return
     fi
     
@@ -632,7 +635,7 @@ function runCommand() {
         done
     else
         # 使用默认驱动映射（含桌面路径，支持中文路径如 ~/桌面/）
-        DRIVE_ARGS=" /drive:LinuxHome,$HOME /drive:Workspace,${SCRIPT_DIR_PATH}"
+        DRIVE_ARGS=" /drive:LinuxHome,$HOME /drive:Wave,${SCRIPT_DIR_PATH}"
 
         # DT-004：映射用户桌面目录，便于文件拖拽传输
         local desktop_dir
@@ -883,9 +886,9 @@ log_info "app" "启动参数: $*"
 # 只有在文件不存在时才创建默认配置
 if [ ! -f "$CONFIG_PATH" ]; then
     cat > "$CONFIG_PATH" << EOF
-# Workspace 配置文件
+# Wave 配置文件
 # 虚拟机名称
-VM_NAME="WorkspaceVM"
+VM_NAME="WaveVM"
 
 # RDP 连接信息
 WS_IP="192.168.122.28"

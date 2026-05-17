@@ -6,6 +6,10 @@ rpmbuild/
 __pycache__/
 *.pyc
 *.pyo
+venv/
 
 # PyInstaller
 *.spec.bak
+
+# Archives
+*.rar

@@ -3,9 +3,9 @@
 
 """
 工作区虚拟机配置工具
-Workspace VM Configuration Tool
+Wave VM Configuration Tool
 
-图形化配置 WorkspaceVM 虚拟机参数
+图形化配置 WaveVM 虚拟机参数
 使用 libvirt XML 格式
 """
 
@@ -34,10 +34,10 @@ except ImportError:
     sys.exit(1)
 
 # 配置文件路径
-WORKSPACE_DIR = os.environ.get("WORKSPACE_DIR", "/opt/workspace")
-WORKSPACE_CONF = os.path.join(WORKSPACE_DIR, "workspace.conf")
+WAVE_DIR = os.environ.get("WAVE_DIR", "/opt/wave")
+WAVE_CONF = os.path.join(WAVE_DIR, "wave.conf")
 LIBVIRT_DIR = "/etc/libvirt/qemu"
-VM_XML_FILE = os.path.join(LIBVIRT_DIR, "WorkspaceVM.xml")
+VM_XML_FILE = os.path.join(LIBVIRT_DIR, "WaveVM.xml")
 
 # libvirt XML 命名空间
 LIBVIRT_NS = {"libvirt": "http://libvirt.org/schemas/domain/1.0"}
@@ -46,7 +46,7 @@ LIBVIRT_NS = {"libvirt": "http://libvirt.org/schemas/domain/1.0"}
 DEFAULT_CPUS = 2
 DEFAULT_MEMORY = 4096  # MB
 DEFAULT_DISK_SIZE = 40  # GB
-DEFAULT_DISK_PATH = os.path.join(WORKSPACE_DIR, "workspace-vm.qcow2")
+DEFAULT_DISK_PATH = os.path.join(WAVE_DIR, "wave-vm.qcow2")
 
 class VMConfigWindow(QMainWindow):
     def __init__(self):
@@ -324,7 +324,7 @@ class VMConfigWindow(QMainWindow):
         """加载配置"""
         # 默认配置
         self.config = {
-            "vm_name": "WorkspaceVM",
+            "vm_name": "WaveVM",
             "cpus": DEFAULT_CPUS,
             "memory": DEFAULT_MEMORY,
             "disk_size": DEFAULT_DISK_SIZE,
@@ -335,9 +335,9 @@ class VMConfigWindow(QMainWindow):
         # 初始化磁盘列表
         self.disks = []
         
-        # 读取 workspace.conf
-        if os.path.exists(WORKSPACE_CONF):
-            with open(WORKSPACE_CONF, 'r') as f:
+        # 读取 wave.conf
+        if os.path.exists(WAVE_CONF):
+            with open(WAVE_CONF, 'r') as f:
                 for line in f:
                     line = line.strip()
                     if line.startswith("VM_NAME="):
@@ -530,7 +530,7 @@ class VMConfigWindow(QMainWindow):
                 "1. 虚拟机未创建\n"
                 "2. 权限不足\n\n"
                 "解决方法:\n"
-                "如需修改配置，请使用: sudo ./workspace-config.py")
+                "如需修改配置，请使用: sudo ./wave-config.py")
             return
         
         # 检查文件是否可读
@@ -539,7 +539,7 @@ class VMConfigWindow(QMainWindow):
                 "无法读取虚拟机配置文件\n\n"
                 "原因: 权限不足\n\n"
                 "解决方法:\n"
-                "如需修改配置，请使用: sudo ./workspace-config.py")
+                "如需修改配置，请使用: sudo ./wave-config.py")
             return
         
         try:
@@ -679,14 +679,14 @@ class VMConfigWindow(QMainWindow):
                         "无法写入虚拟机配置文件\n\n"
                         "原因: 权限不足\n\n"
                         "解决方法: 使用 sudo 运行此脚本\n\n"
-                        "sudo ./workspace-config.py\n\n"
+                        "sudo ./wave-config.py\n\n"
                         "是否现在使用 sudo 重新运行？",
                         QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
                     if reply == QMessageBox.Yes:
                         # 提示用户使用 sudo
                         QMessageBox.information(self, "提示", 
                             "请在终端中使用以下命令重新运行:\n\n"
-                            "sudo ./workspace-config.py\n\n"
+                            "sudo ./wave-config.py\n\n"
                             "然后应用您的配置")
                     return False
             else:
@@ -696,7 +696,7 @@ class VMConfigWindow(QMainWindow):
                         "无法写入虚拟机配置文件\n\n"
                         "原因: 权限不足\n\n"
                         "解决方法: 使用 sudo 运行此脚本\n\n"
-                        "sudo ./workspace-config.py\n\n"
+                        "sudo ./wave-config.py\n\n"
                         "是否现在使用 sudo 重新运行？",
                         QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
                     if reply == QMessageBox.Yes:
@@ -743,7 +743,7 @@ class VMConfigWindow(QMainWindow):
             QMessageBox.information(self, "成功", "配置已备份\n\n已自动备份原配置文件\n\n需要重启虚拟机以使配置生效")
             return True
         except PermissionError:
-            QMessageBox.critical(self, "错误", "权限不足\n\n请使用 sudo 运行此程序\n\nsudo ./workspace-config")
+            QMessageBox.critical(self, "错误", "权限不足\n\n请使用 sudo 运行此程序\n\nsudo ./wave-config")
             return False
         except Exception as e:
             QMessageBox.critical(self, "错误", f"保存配置失败: {e}")
@@ -1599,10 +1599,10 @@ def main():
             libvirt_accessible = True
         else:
             print("警告: 虚拟机配置文件需要 sudo 权限访问")
-            print("      如需修改配置，请使用: sudo ./workspace-config.py")
+            print("      如需修改配置，请使用: sudo ./wave-config.py")
     except PermissionError:
         print("警告: 虚拟机配置文件需要 sudo 权限访问")
-        print("      如需修改配置，请使用: sudo ./workspace-config.py")
+        print("      如需修改配置，请使用: sudo ./wave-config.py")
         print("      如果只需要查看配置，可以继续")
         libvirt_accessible = False
     

@@ -13,8 +13,8 @@ NC='\033[0m'
 
 # 配置
 # 优先级: 环境变量 > 命令行参数 > 脚本所在目录
-if [ -n "$WORKSPACE_DIR" ]; then
-    SOURCE_DIR="$WORKSPACE_DIR"
+if [ -n "$WAVE_DIR" ]; then
+    SOURCE_DIR="$WAVE_DIR"
 elif [ -n "$1" ]; then
     SOURCE_DIR="$1"
 else
@@ -23,23 +23,23 @@ fi
 
 BUILD_DIR="${SOURCE_DIR}/build"
 RPM_BUILD_DIR="${SOURCE_DIR}/rpmbuild"
-SPEC_FILE="${SOURCE_DIR}/workspace-tools.spec"
-PACKAGE_NAME="workspace-tools"
-VERSION="${WORKSPACE_VERSION:-1.0.0}"
-RELEASE="${WORKSPACE_RELEASE:-1}"
+SPEC_FILE="${SOURCE_DIR}/wave.spec"
+PACKAGE_NAME="wave"
+VERSION="${WAVE_VERSION:-1.0.0}"
+RELEASE="${WAVE_RELEASE:-1}"
 
 # 安装路径（可通过环境变量覆盖）
-WORKSPACE_INSTALL_DIR="${WORKSPACE_INSTALL_DIR:-/opt/workspace}"
+WAVE_INSTALL_DIR="${WAVE_INSTALL_DIR:-/opt/wave}"
 
 # 编译后的二进制文件列表（无扩展名）
 COMPILED_BINARIES=(
-    "workspace-launcher"
-    "workspace-app"
-    "workspace-connect"
-    "workspace-license"
-    "workspace-installer"
-    "workspace-config"
-    "workspace-console"
+    "wave-launcher"
+    "wave-app"
+    "wave-connect"
+    "wave-license"
+    "wave-installer"
+    "wave-config"
+    "wave-console"
 )
 
 echo -e "${BLUE}=========================================${NC}"
@@ -49,16 +49,16 @@ echo ""
 echo "源目录: ${SOURCE_DIR}"
 echo "构建目录: ${BUILD_DIR}"
 echo "RPM 构建目录: ${RPM_BUILD_DIR}"
-echo "安装路径: ${WORKSPACE_INSTALL_DIR}"
+echo "安装路径: ${WAVE_INSTALL_DIR}"
 echo "包版本: ${VERSION}-${RELEASE}"
 echo ""
 
 # 显示环境变量提示
-if [ -n "$WORKSPACE_DIR" ]; then
-    echo -e "${YELLOW}使用自定义工作区目录: ${WORKSPACE_DIR}${NC}"
+if [ -n "$WAVE_DIR" ]; then
+    echo -e "${YELLOW}使用自定义工作区目录: ${WAVE_DIR}${NC}"
 fi
-if [ -n "$WORKSPACE_INSTALL_DIR" ]; then
-    echo -e "${YELLOW}使用自定义安装路径: ${WORKSPACE_INSTALL_DIR}${NC}"
+if [ -n "$WAVE_INSTALL_DIR" ]; then
+    echo -e "${YELLOW}使用自定义安装路径: ${WAVE_INSTALL_DIR}${NC}"
 fi
 echo ""
 
@@ -107,15 +107,15 @@ echo ""
 # 步骤 3: 检查并清理已存在的安装目录
 echo -e "${BLUE}[3/6] 检查并清理已存在的安装目录...${NC}"
 
-if [ -d "${WORKSPACE_INSTALL_DIR}" ]; then
-    echo -e "${YELLOW}⚠ 检测到已存在的安装目录: ${WORKSPACE_INSTALL_DIR}${NC}"
+if [ -d "${WAVE_INSTALL_DIR}" ]; then
+    echo -e "${YELLOW}⚠ 检测到已存在的安装目录: ${WAVE_INSTALL_DIR}${NC}"
     echo -e "${YELLOW}⚠ 构建前将清理该目录以避免冲突${NC}"
     echo ""
     read -p "是否继续? \(y/N\): " confirm_clean
     if [[ "$confirm_clean" =~ ^[Yy]$ ]]; then
         echo "正在清理..."
-        sudo rm -rf "${WORKSPACE_INSTALL_DIR}"
-        echo -e "${GREEN}✓ 已清理: ${WORKSPACE_INSTALL_DIR}${NC}"
+        sudo rm -rf "${WAVE_INSTALL_DIR}"
+        echo -e "${GREEN}✓ 已清理: ${WAVE_INSTALL_DIR}${NC}"
     else
         echo -e "${RED}✗ 用户取消操作${NC}"
         exit 1
@@ -148,6 +148,16 @@ for binary in "${COMPILED_BINARIES[@]}"; do
     fi
 done
 
+# 复制内嵌的 FreeRDP3
+if [ -d "${BUILD_DIR}/freerdp3" ]; then
+    cp -a "${BUILD_DIR}/freerdp3" "$TEMP_DIR/"
+    FREERDP3_BIN_SIZE=$(du -sh "${BUILD_DIR}/freerdp3" 2>/dev/null | cut -f1)
+    echo -e "  ${GREEN}✓ 已复制: freerdp3/ (${FREERDP3_BIN_SIZE})${NC}"
+else
+    echo -e "${YELLOW}⚠ 未找到 freerdp3/ 目录，Wave RPM 将不包含 FreeRDP3${NC}"
+    echo -e "${YELLOW}  请先运行 compile.sh 构建 FreeRDP3${NC}"
+fi
+
 if [ "$BIN_COUNT" -eq 0 ]; then
     echo -e "${RED}✗ 未找到任何编译后的二进制文件${NC}"
     echo -e "${RED}✗ 请先运行 compile.sh 进行编译${NC}"
@@ -175,12 +185,21 @@ elif [ -d "${SOURCE_DIR}/etc" ]; then
 fi
 
 # 复制配置文件
-if [ -f "${BUILD_DIR}/workspace.conf" ]; then
-    cp "${BUILD_DIR}/workspace.conf" "$TEMP_DIR/"
-    echo -e "  ${GREEN}✓ 已复制: workspace.conf${NC}"
-elif [ -f "${SOURCE_DIR}/workspace.conf" ]; then
-    cp "${SOURCE_DIR}/workspace.conf" "$TEMP_DIR/"
-    echo -e "  ${GREEN}✓ 已复制: workspace.conf（从源代码）${NC}"
+if [ -f "${BUILD_DIR}/wave.conf" ]; then
+    cp "${BUILD_DIR}/wave.conf" "$TEMP_DIR/"
+    echo -e "  ${GREEN}✓ 已复制: wave.conf${NC}"
+elif [ -f "${SOURCE_DIR}/wave.conf" ]; then
+    cp "${SOURCE_DIR}/wave.conf" "$TEMP_DIR/"
+    echo -e "  ${GREEN}✓ 已复制: wave.conf（从源代码）${NC}"
+fi
+
+# 复制虚拟机配置文件
+if [ -f "${BUILD_DIR}/WaveVM.xml" ]; then
+    cp "${BUILD_DIR}/WaveVM.xml" "$TEMP_DIR/"
+    echo -e "  ${GREEN}✓ 已复制: WaveVM.xml${NC}"
+elif [ -f "${SOURCE_DIR}/WaveVM.xml" ]; then
+    cp "${SOURCE_DIR}/WaveVM.xml" "$TEMP_DIR/"
+    echo -e "  ${GREEN}✓ 已复制: WaveVM.xml（从源代码）${NC}"
 fi
 
 # 创建 tarball
@@ -203,46 +222,20 @@ echo ""
 
 # 步骤 6: 构建 RPM
 echo -e "${BLUE}[6/6] 构建 RPM 包...${NC}"
-echo -e "安装路径: ${WORKSPACE_INSTALL_DIR}"
+echo -e "安装路径: ${WAVE_INSTALL_DIR}"
 echo ""
 
 cd "${RPM_BUILD_DIR}/SPECS"
 rpmbuild -ba \
     --define "_topdir ${RPM_BUILD_DIR}" \
-    --define "install_dir ${WORKSPACE_INSTALL_DIR}" \
-    --define "workspace_version ${VERSION}" \
-    --define "workspace_release ${RELEASE}" \
+    --define "install_dir ${WAVE_INSTALL_DIR}" \
+    --define "wave_version ${VERSION}" \
+    --define "wave_release ${RELEASE}" \
     "${PACKAGE_NAME}.spec"
 
 if [ $? -eq 0 ]; then
     echo ""
     echo -e "${GREEN}✓ RPM 构建成功${NC}"
-    echo ""
-
-    # 查找生成的 RPM 包
-    RPM_FILE=$(find "${RPM_BUILD_DIR}/RPMS" -name "${PACKAGE_NAME}*.rpm" | head -1)
-
-    if [ -n "$RPM_FILE" ]; then
-        RPM_SIZE=$(du -h "$RPM_FILE" | cut -f1)
-        RPM_NAME=$(basename "$RPM_FILE")
-        echo -e "${BLUE}=========================================${NC}"
-        echo -e "${BLUE}RPM 包已生成${NC}"
-        echo -e "${BLUE}=========================================${NC}"
-        echo ""
-        echo "包名: ${RPM_NAME}"
-        echo "路径: ${RPM_FILE}"
-        echo "大小: ${RPM_SIZE}"
-        echo ""
-        echo -e "${BLUE}安装命令:${NC}"
-        echo "  sudo dnf install ${RPM_FILE}"
-        echo ""
-        echo -e "${BLUE}或复制到仓库后:${NC}"
-        echo "  sudo dnf install ${PACKAGE_NAME}"
-        echo ""
-    else
-        echo -e "${RED}✗ 未找到 RPM 文件${NC}"
-        exit 1
-    fi
 else
     echo ""
     echo -e "${RED}✗ RPM 构建失败${NC}"
@@ -254,3 +247,18 @@ echo ""
 echo -e "${BLUE}=========================================${NC}"
 echo -e "${GREEN}打包完成！${NC}"
 echo -e "${BLUE}=========================================${NC}"
+
+# 输出汇总
+RPM_FILE=$(find "${RPM_BUILD_DIR}/RPMS" -name "${PACKAGE_NAME}*.rpm" -type f 2>/dev/null | head -1)
+
+if [ -n "$RPM_FILE" ]; then
+    RPM_SIZE=$(du -h "$RPM_FILE" | cut -f1)
+    echo ""
+    echo "包名: $(basename "$RPM_FILE")"
+    echo "路径: ${RPM_FILE}"
+    echo "大小: ${RPM_SIZE}"
+    echo ""
+    echo -e "${BLUE}安装命令:${NC}"
+    echo "  sudo dnf install ${RPM_FILE}"
+    echo ""
+fi

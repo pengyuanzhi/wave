@@ -13,7 +13,7 @@
 #   按日期归档，单文件最大 10MB
 #
 # 使用方式:
-#   source /opt/workspace/lib/logger.sh
+#   source /opt/wave/lib/logger.sh
 #   log_init                         # 初始化日志目录
 #   log_info  vm   "虚拟机启动成功"   # 写入 INFO 日志
 #   log_warn  app  "内存使用率较高"   # 写入 WARN 日志
@@ -31,8 +31,8 @@ _LOGGER_SH_LOADED=1
 # 内部常量
 # ============================================================================
 
-# 日志根目录（可通过环境变量 WORKSPACE_LOG_DIR 覆盖）
-_LOG_DIR="${WORKSPACE_LOG_DIR:-/opt/workspace/logs}"
+# 日志根目录（可通过环境变量 WAVE_LOG_DIR 覆盖）
+_LOG_DIR="${WAVE_LOG_DIR:-/opt/wave/logs}"
 
 # 支持的日志类别
 _LOG_CATEGORIES=("hardware" "vm" "app" "license" "error")
@@ -285,7 +285,7 @@ log_error() {
 # ============================================================================
 
 # log_export — 将所有日志打包为 tar.gz 文件
-# 输出文件: /tmp/workspace-logs-YYYYMMDD-HHMMSS.tar.gz
+# 输出文件: /tmp/wave-logs-YYYYMMDD-HHMMSS.tar.gz
 # 保留类别目录结构
 # 返回: 0=成功, 1=失败
 log_export() {
@@ -304,7 +304,7 @@ log_export() {
     fi
 
     # 生成导出文件名
-    local export_file="/tmp/workspace-logs-$(_log_datetime_compact).tar.gz"
+    local export_file="/tmp/wave-logs-$(_log_datetime_compact).tar.gz"
 
     # 打包日志（保留类别目录结构）
     _log_print_info "正在打包日志文件..."

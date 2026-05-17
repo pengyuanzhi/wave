@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-海光 Workspace 管理控制台
+海光 Wave 管理控制台
 Unified Management Console GUI
 
 统一管理虚拟机、应用、授权、日志和系统配置
@@ -39,14 +39,14 @@ except ImportError:
 # 常量
 # ============================================================================
 
-WORKSPACE_DIR = os.environ.get("WORKSPACE_DIR", "/opt/workspace")
-LIB_DIR = os.path.join(WORKSPACE_DIR, "lib")
+WAVE_DIR = os.environ.get("WAVE_DIR", "/opt/wave")
+LIB_DIR = os.path.join(WAVE_DIR, "lib")
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 LOCAL_LIB_DIR = os.path.join(SCRIPT_DIR, "lib")
-LOG_DIR = os.path.join(WORKSPACE_DIR, "logs")
-APPS_DIR = os.path.join(WORKSPACE_DIR, "apps")
-LICENSE_DIR = os.path.join(WORKSPACE_DIR, ".license")
-USERS_CONF = os.path.join(WORKSPACE_DIR, "etc", "users.conf")
+LOG_DIR = os.path.join(WAVE_DIR, "logs")
+APPS_DIR = os.path.join(WAVE_DIR, "apps")
+LICENSE_DIR = os.path.join(WAVE_DIR, ".license")
+USERS_CONF = os.path.join(WAVE_DIR, "etc", "users.conf")
 
 # 使用本地 lib 目录优先，回退到安装路径
 ACTIVE_LIB_DIR = LOCAL_LIB_DIR if os.path.isdir(LOCAL_LIB_DIR) else LIB_DIR
@@ -220,12 +220,12 @@ def create_status_indicator(active=True, text=""):
 # 主窗口
 # ============================================================================
 
-class WorkspaceConsole(QMainWindow):
-    """海光 Workspace 统一管理控制台"""
+class WaveConsole(QMainWindow):
+    """海光 Wave 统一管理控制台"""
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("海光 Workspace 管理控制台")
+        self.setWindowTitle("海光 Wave 管理控制台")
         self.setMinimumSize(900, 680)
         self.resize(1000, 720)
         self._init_ui()
@@ -268,7 +268,7 @@ class WorkspaceConsole(QMainWindow):
         layout = QHBoxLayout()
         layout.setContentsMargins(12, 6, 12, 6)
 
-        title = QLabel("海光 Workspace 管理控制台")
+        title = QLabel("海光 Wave 管理控制台")
         title.setStyleSheet("color: white; font-size: 18px; font-weight: bold;")
         layout.addWidget(title)
 
@@ -435,7 +435,7 @@ class WorkspaceConsole(QMainWindow):
 
         # VM 状态
         stdout, _, rc = run_bash_simple(
-            'virsh domstate WorkspaceVM 2>/dev/null || echo "NOT_FOUND"'
+            'virsh domstate WaveVM 2>/dev/null || echo "NOT_FOUND"'
         )
         if "running" in stdout.lower():
             self.lbl_vm_status.setText("运行中")
@@ -536,26 +536,26 @@ class WorkspaceConsole(QMainWindow):
 
         # VM 名称
         stdout, _, _ = run_bash_simple(
-            'grep "^VM_NAME=" /opt/workspace/workspace.conf 2>/dev/null | cut -d= -f2 | tr -d \\"\''
-            ' || echo "WorkspaceVM"'
+            'grep "^VM_NAME=" /opt/wave/wave.conf 2>/dev/null | cut -d= -f2 | tr -d \\"\''
+            ' || echo "WaveVM"'
         )
-        self.lbl_vm_name.setText(stdout if stdout else "WorkspaceVM")
+        self.lbl_vm_name.setText(stdout if stdout else "WaveVM")
 
         # CPU / 内存 从 XML 配置读取
         stdout, _, _ = run_bash_simple(
-            'xmllint --xpath "string(//vcpu)" /etc/libvirt/qemu/WorkspaceVM.xml 2>/dev/null'
+            'xmllint --xpath "string(//vcpu)" /etc/libvirt/qemu/WaveVM.xml 2>/dev/null'
         )
         self.lbl_vm_cpu.setText(stdout if stdout else "未知")
 
         stdout, _, _ = run_bash_simple(
-            'xmllint --xpath "string(//memory)" /etc/libvirt/qemu/WorkspaceVM.xml 2>/dev/null'
+            'xmllint --xpath "string(//memory)" /etc/libvirt/qemu/WaveVM.xml 2>/dev/null'
             ' | awk \'{print int($1/1024)}\''
         )
         self.lbl_vm_memory.setText(stdout if stdout else "未知")
 
         # VM 运行状态
         stdout, _, _ = run_bash_simple(
-            'virsh domstate WorkspaceVM 2>/dev/null || echo "NOT_FOUND"'
+            'virsh domstate WaveVM 2>/dev/null || echo "NOT_FOUND"'
         )
         if "running" in stdout.lower():
             self.lbl_vm_state.setText("运行中")
@@ -584,7 +584,7 @@ class WorkspaceConsole(QMainWindow):
         """启动虚拟机"""
         self.status_bar.showMessage("正在启动虚拟机...")
         stdout, stderr, rc = run_bash_simple(
-            'virsh start WorkspaceVM 2>&1'
+            'virsh start WaveVM 2>&1'
         )
         if rc == 0:
             QMessageBox.information(self, "成功", "虚拟机已启动")
@@ -604,7 +604,7 @@ class WorkspaceConsole(QMainWindow):
 
         self.status_bar.showMessage("正在关闭虚拟机...")
         stdout, stderr, rc = run_bash_simple(
-            'virsh shutdown WorkspaceVM 2>&1'
+            'virsh shutdown WaveVM 2>&1'
         )
         if rc == 0:
             QMessageBox.information(self, "成功", "已发送关机指令")
@@ -722,11 +722,11 @@ class WorkspaceConsole(QMainWindow):
             self.app_list.addItem(item)
 
     def _get_app_script(self):
-        """获取 workspace-app.sh 路径"""
-        local = os.path.join(SCRIPT_DIR, "workspace-app.sh")
+        """获取 wave-app.sh 路径"""
+        local = os.path.join(SCRIPT_DIR, "wave-app.sh")
         if os.path.isfile(local):
             return local
-        return os.path.join(WORKSPACE_DIR, "workspace-app.sh")
+        return os.path.join(WAVE_DIR, "wave-app.sh")
 
     def _app_add(self):
         """添加应用"""
@@ -984,7 +984,7 @@ class WorkspaceConsole(QMainWindow):
         """导出设备指纹"""
         save_path, _ = QFileDialog.getSaveFileName(
             self, "导出设备指纹",
-            os.path.expanduser("~/workspace-fingerprint.txt"),
+            os.path.expanduser("~/wave-fingerprint.txt"),
             "文本文件 (*.txt);;所有文件 (*.*)"
         )
         if not save_path:
@@ -1143,10 +1143,10 @@ class WorkspaceConsole(QMainWindow):
             # 尝试从输出中提取文件路径
             export_path = ""
             for line in stdout.split('\n'):
-                if '/tmp/workspace-logs-' in line:
+                if '/tmp/wave-logs-' in line:
                     # 提取文件路径
                     import re
-                    match = re.search(r'/tmp/workspace-logs-\S+\.tar\.gz', line)
+                    match = re.search(r'/tmp/wave-logs-\S+\.tar\.gz', line)
                     if match:
                         export_path = match.group(0)
                         break
@@ -1242,7 +1242,7 @@ class WorkspaceConsole(QMainWindow):
         about_layout = QVBoxLayout()
 
         about_text = QLabel(
-            f"海光 Workspace 管理工具\n"
+            f"海光 Wave 管理工具\n"
             f"版本: {PRODUCT_VERSION}\n"
             f"海光 (Hygon) C86 平台 Windows 应用无缝投射解决方案\n\n"
             f"基于 openEuler + KVM/libvirt + FreeRDP 构建"
@@ -1378,8 +1378,8 @@ class WorkspaceConsole(QMainWindow):
         """显示关于对话框"""
         QMessageBox.about(
             self,
-            "关于 - 海光 Workspace",
-            f"<h3>海光 Workspace 管理控制台</h3>"
+            "关于 - 海光 Wave",
+            f"<h3>海光 Wave 管理控制台</h3>"
             f"<p>版本 {PRODUCT_VERSION}</p>"
             f"<hr>"
             f"<p>海光 (Hygon) C86 平台</p>"
@@ -1436,7 +1436,7 @@ def main():
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE_SHEET)
 
-    window = WorkspaceConsole()
+    window = WaveConsole()
     window.show()
 
     sys.exit(app.exec_())

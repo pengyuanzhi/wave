@@ -20,21 +20,21 @@ cd "$BUILD_DIR"
 echo "[1] 测试 Python 脚本编译"
 echo ""
 
-# 测试 workspace-config.py
-if [ -f "workspace-config" ]; then
-    echo "测试: workspace-config (PyInstaller)"
+# 测试 wave-config.py
+if [ -f "wave-config" ]; then
+    echo "测试: wave-config (PyInstaller)"
     echo ""
     
     # 尝试显示帮助（可能会因为缺少 DISPLAY 而失败）
-    timeout 5 ./workspace-config --help 2>&1 | head -5 || true
+    timeout 5 ./wave-config --help 2>&1 | head -5 || true
     echo ""
-    echo "✓ workspace-config 可以运行"
+    echo "✓ wave-config 可以运行"
 else
-    echo "⚠ workspace-config 不存在 (PyInstaller)"
+    echo "⚠ wave-config 不存在 (PyInstaller)"
     
     # 检查是否有字节码版本
-    if [ -f "workspace-config.pyc" ]; then
-        echo "✓ workspace-config.pyc 存在 (字节码)"
+    if [ -f "wave-config.pyc" ]; then
+        echo "✓ wave-config.pyc 存在 (字节码)"
     fi
 fi
 echo ""
@@ -42,39 +42,39 @@ echo ""
 echo "[2] 测试 Bash 脚本编译"
 echo ""
 
-# 测试 workspace-launcher.sh
-if [ -x "workspace-launcher" ]; then
-    echo "测试: workspace-launcher (shc)"
+# 测试 wave-launcher.sh
+if [ -x "wave-launcher" ]; then
+    echo "测试: wave-launcher (shc)"
     echo ""
-    ./workspace-launcher help
+    ./wave-launcher help
     echo ""
-    echo "✓ workspace-launcher 可以运行"
-elif [ -x "workspace-launcher.sh" ]; then
-    echo "测试: workspace-launcher.sh (源码)"
+    echo "✓ wave-launcher 可以运行"
+elif [ -x "wave-launcher.sh" ]; then
+    echo "测试: wave-launcher.sh (源码)"
     echo ""
-    ./workspace-launcher.sh help
+    ./wave-launcher.sh help
     echo ""
-    echo "✓ workspace-launcher.sh 可以运行"
+    echo "✓ wave-launcher.sh 可以运行"
 else
-    echo "✗ workspace-launcher.sh 不存在"
+    echo "✗ wave-launcher.sh 不存在"
 fi
 echo ""
 
-# 测试 workspace-app.sh
-if [ -x "workspace-app" ]; then
-    echo "测试: workspace-app (shc)"
+# 测试 wave-app.sh
+if [ -x "wave-app" ]; then
+    echo "测试: wave-app (shc)"
     echo ""
-    ./workspace-app list
+    ./wave-app list
     echo ""
-    echo "✓ workspace-app 可以运行"
-elif [ -x "workspace-app.sh" ]; then
-    echo "测试: workspace-app.sh (源码)"
+    echo "✓ wave-app 可以运行"
+elif [ -x "wave-app.sh" ]; then
+    echo "测试: wave-app.sh (源码)"
     echo ""
-    ./workspace-app.sh list
+    ./wave-app.sh list
     echo ""
-    echo "✓ workspace-app.sh 可以运行"
+    echo "✓ wave-app.sh 可以运行"
 else
-    echo "✗ workspace-app.sh 不存在"
+    echo "✗ wave-app.sh 不存在"
 fi
 echo ""
 
@@ -94,7 +94,7 @@ echo ""
 
 # 检查必要的文件
 REQUIRED_FILES=(
-    "workspace.conf"
+    "wave.conf"
 )
 
 for file in "${REQUIRED_FILES[@]}"; do

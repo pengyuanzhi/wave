@@ -11,7 +11,7 @@
 #     - 网络自动配置 (根据环境选择最优模式)
 #
 # 使用方式:
-#   source /opt/workspace/lib/network.sh
+#   source /opt/wave/lib/network.sh
 #   net_detect_mode          # 检测当前网络模式，输出 "bridge" 或 "nat"
 #   net_setup_nat            # 配置 NAT 模式
 #   net_setup_bridge         # 配置桥接模式

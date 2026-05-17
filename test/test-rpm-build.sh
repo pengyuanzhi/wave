@@ -11,8 +11,8 @@ RED='\033[0;31m'
 NC='\033[0m'
 
 # 动态获取源目录
-if [ -n "$WORKSPACE_DIR" ]; then
-    SOURCE_DIR="$WORKSPACE_DIR"
+if [ -n "$WAVE_DIR" ]; then
+    SOURCE_DIR="$WAVE_DIR"
 elif [ -n "$1" ]; then
     SOURCE_DIR="$1"
 else
@@ -20,14 +20,14 @@ else
 fi
 
 # 安装路径（可通过环境变量覆盖）
-WORKSPACE_INSTALL_DIR="${WORKSPACE_INSTALL_DIR:-/opt/workspace}"
+WAVE_INSTALL_DIR="${WAVE_INSTALL_DIR:-/opt/wave}"
 
 echo -e "${BLUE}=========================================${NC}"
 echo -e "${BLUE}RPM 打包系统测试${NC}"
 echo -e "${BLUE}=========================================${NC}"
 echo ""
 echo "工作区目录: ${SOURCE_DIR}"
-echo "安装路径: ${WORKSPACE_INSTALL_DIR}"
+echo "安装路径: ${WAVE_INSTALL_DIR}"
 echo ""
 
 # 测试 1: 检查依赖
@@ -55,7 +55,7 @@ echo -e "${BLUE}[测试 2/5] 检查脚本文件...${NC}"
 SCRIPTS=(
     "compile.sh"
     "package-rpm.sh"
-    "workspace-tools.spec"
+    "wave.spec"
 )
 
 for script in "${SCRIPTS[@]}"; do
@@ -95,7 +95,7 @@ echo ""
 # 测试 4: 验证 spec 文件
 echo -e "${BLUE}[测试 4/5] 验证 spec 文件...${NC}"
 
-SPEC_FILE="${SOURCE_DIR}/workspace-tools.spec"
+SPEC_FILE="${SOURCE_DIR}/wave.spec"
 if grep -q "Name:" "$SPEC_FILE" && \
    grep -q "Version:" "$SPEC_FILE" && \
    grep -q "Summary:" "$SPEC_FILE" && \
@@ -127,19 +127,19 @@ mkdir -p "${RPM_BUILD_DIR}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 echo -e "${GREEN}✓ 目录结构已创建${NC}"
 
 # 创建测试 tarball
-TEMP_DIR="${RPM_BUILD_DIR}/temp/workspace-tools-1.0.0"
+TEMP_DIR="${RPM_BUILD_DIR}/temp/wave-1.0.0"
 mkdir -p "$TEMP_DIR"/{bin,apps}
 echo "#!/bin/bash" > "$TEMP_DIR/bin/test-tool"
-echo "echo 'test from $WORKSPACE_INSTALL_DIR'" >> "$TEMP_DIR/bin/test-tool"
+echo "echo 'test from $WAVE_INSTALL_DIR'" >> "$TEMP_DIR/bin/test-tool"
 chmod +x "$TEMP_DIR/bin/test-tool"
 
 cd "${RPM_BUILD_DIR}/temp"
-tar -czf "${RPM_BUILD_DIR}/SOURCES/workspace-tools-1.0.0.tar.gz" workspace-tools-1.0.0
+tar -czf "${RPM_BUILD_DIR}/SOURCES/wave-1.0.0.tar.gz" wave-1.0.0
 rm -rf "${RPM_BUILD_DIR}/temp"
 
-if [ -f "${RPM_BUILD_DIR}/SOURCES/workspace-tools-1.0.0.tar.gz" ]; then
+if [ -f "${RPM_BUILD_DIR}/SOURCES/wave-1.0.0.tar.gz" ]; then
     echo -e "${GREEN}✓ 测试 tarball 创建成功${NC}"
-    echo -e "  安装路径: ${WORKSPACE_INSTALL_DIR}"
+    echo -e "  安装路径: ${WAVE_INSTALL_DIR}"
 else
     echo -e "${RED}✗ 测试 tarball 创建失败${NC}"
     exit 1
@@ -156,10 +156,10 @@ echo -e "${YELLOW}# 使用默认路径${NC}"
 echo -e "${GREEN}./compile.sh${NC}"
 echo ""
 echo -e "${YELLOW}# 指定工作区目录${NC}"
-echo -e "${GREEN}WORKSPACE_DIR=/path/to/workspace ./compile.sh${NC}"
+echo -e "${GREEN}WAVE_DIR=/path/to/workspace ./compile.sh${NC}"
 echo ""
 echo -e "${YELLOW}# 指定安装路径${NC}"
-echo -e "${GREEN}WORKSPACE_INSTALL_DIR=/custom/path ./compile.sh${NC}"
+echo -e "${GREEN}WAVE_INSTALL_DIR=/custom/path ./compile.sh${NC}"
 echo ""
 echo -e "${YELLOW}# 或查看快速开始指南：${NC}"
 echo -e "${GREEN}cat QUICKSTART.md${NC}"

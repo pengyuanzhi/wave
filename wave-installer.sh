@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================================
-# workspace-installer.sh — 图形化安装向导
+# wave-installer.sh — 图形化安装向导
 # ============================================================================
 # 功能:
 #   DP-001: RPM 图形化安装向导 (zenity)
@@ -9,14 +9,14 @@
 #   DP-004: U盘安装介质支持
 #
 # 调用方式:
-#   RPM %post 自动调用: /opt/workspace/workspace-installer.sh
-#   手动运行: sudo /opt/workspace/workspace-installer.sh
-#   无图形环境: sudo /opt/workspace/workspace-installer.sh --text
+#   RPM %post 自动调用: /opt/wave/wave-installer.sh
+#   手动运行: sudo /opt/wave/wave-installer.sh
+#   无图形环境: sudo /opt/wave/wave-installer.sh --text
 #
 # U盘制作:
-#   1. 在 openEuler 系统上安装 workspace-tools RPM
+#   1. 在 openEuler 系统上安装 wave RPM
 #   2. 将 RPM 文件复制到 U盘
-#   3. 在目标机器上: sudo dnf install /mnt/usb/workspace-tools-*.rpm
+#   3. 在目标机器上: sudo dnf install /mnt/usb/wave-*.rpm
 #   4. 安装后自动运行本向导
 # ============================================================================
 
@@ -26,7 +26,7 @@ set -euo pipefail
 # 全局常量
 # ============================================================================
 
-INSTALL_DIR="/opt/workspace"
+INSTALL_DIR="/opt/wave"
 LIB_DIR="${INSTALL_DIR}/lib"
 ETC_DIR="${INSTALL_DIR}/etc"
 LOG_DIR="${INSTALL_DIR}/logs"
@@ -35,7 +35,7 @@ LOG_DIR="${INSTALL_DIR}/logs"
 EULA_TEXT="$(cat <<'EULA'
                               商业许可协议
 
-海光平台 Workspace Tools 商业软件许可协议
+海光平台 Wave Tools 商业软件许可协议
 
 重要提示 — 请仔细阅读本许可协议:
 本《商业软件许可协议》(以下简称"本协议") 是您 (个人或单一实体)
@@ -184,7 +184,7 @@ _step_message() {
 # 返回: 0=继续, 1=取消
 # ---------------------------------------------------------------------------
 step_welcome() {
-    local welcome_text="欢迎使用 Workspace Tools 安装向导\n\n"
+    local welcome_text="欢迎使用 Wave Tools 安装向导\n\n"
     welcome_text+="本向导将引导您完成以下操作:\n"
     welcome_text+="  1. 接受商业许可协议\n"
     welcome_text+="  2. 检测硬件兼容性\n"
@@ -200,7 +200,7 @@ step_welcome() {
     _step_message "1/8" "欢迎"
 
     if [[ "$_USE_GUI" == true ]]; then
-        zenity --info --title="Workspace Tools 安装向导" \
+        zenity --info --title="Wave Tools 安装向导" \
             --text="$welcome_text" \
             --ok-label="前进" \
             --width=500 --height=420 2>/dev/null
@@ -224,7 +224,7 @@ step_license_agreement() {
 
     # 创建临时文件存放 EULA 文本
     local eula_file
-    eula_file="$(mktemp /tmp/workspace-eula.XXXXXX)"
+    eula_file="$(mktemp /tmp/wave-eula.XXXXXX)"
     echo "$EULA_TEXT" > "$eula_file"
 
     local accepted=false
@@ -454,25 +454,25 @@ step_init_license() {
     chmod 700 "${INSTALL_DIR}/.license"
 
     # 安装 systemd 服务文件
-    if [[ -f "${ETC_DIR}/workspace-license.service" ]]; then
-        cp "${ETC_DIR}/workspace-license.service" \
-            "/etc/systemd/system/workspace-license.service"
+    if [[ -f "${ETC_DIR}/wave-license.service" ]]; then
+        cp "${ETC_DIR}/wave-license.service" \
+            "/etc/systemd/system/wave-license.service"
         systemctl daemon-reload
         _msg_ok "已安装 License 服务单元文件"
     else
-        _msg_warn "License 服务文件不存在: ${ETC_DIR}/workspace-license.service"
+        _msg_warn "License 服务文件不存在: ${ETC_DIR}/wave-license.service"
     fi
 
     # 启用并启动 License 服务
-    systemctl enable workspace-license >> "$_LOG_FILE" 2>&1 || {
-        _msg_warn "启用 workspace-license 服务失败"
+    systemctl enable wave-license >> "$_LOG_FILE" 2>&1 || {
+        _msg_warn "启用 wave-license 服务失败"
     }
-    systemctl start workspace-license >> "$_LOG_FILE" 2>&1 || {
-        _msg_warn "启动 workspace-license 服务失败 (可能缺少 License 文件)"
+    systemctl start wave-license >> "$_LOG_FILE" 2>&1 || {
+        _msg_warn "启动 wave-license 服务失败 (可能缺少 License 文件)"
     }
 
     # 检查服务状态
-    if systemctl is-active --quiet workspace-license 2>/dev/null; then
+    if systemctl is-active --quiet wave-license 2>/dev/null; then
         _msg_ok "License 服务已启动"
     else
         _msg_warn "License 服务未运行 (安装后需导入授权文件)"
@@ -480,7 +480,7 @@ step_init_license() {
 
     if [[ "$_USE_GUI" == true ]]; then
         local status_msg="License 服务已初始化。\n\n"
-        if systemctl is-active --quiet workspace-license 2>/dev/null; then
+        if systemctl is-active --quiet wave-license 2>/dev/null; then
             status_msg+="服务状态: 运行中"
         else
             status_msg+="服务状态: 待激活\n\n"
@@ -532,7 +532,7 @@ step_init_admin() {
         admin_user="${admin_user:-$(whoami)}"
 
         zenity --info --title="管理员账户" \
-            --text="管理员账户已初始化。\n\n默认管理员: ${admin_user}\n默认密码: 与用户名相同\n\n请安装后及时修改默认密码:\n  ${INSTALL_DIR}/workspace-config.py" \
+            --text="管理员账户已初始化。\n\n默认管理员: ${admin_user}\n默认密码: 与用户名相同\n\n请安装后及时修改默认密码:\n  ${INSTALL_DIR}/wave-config.py" \
             --ok-label="前进" \
             --width=450 --height=300 2>/dev/null
     fi
@@ -595,9 +595,9 @@ step_create_shortcuts() {
     _msg_info "创建桌面快捷方式"
     _step_message "8/8" "创建快捷方式"
 
-    local shortcut_name="Workspace 管理控制台"
-    local shortcut_comment="Workspace Tools 管理控制台"
-    local desktop_file="/usr/share/applications/workspace-console.desktop"
+    local shortcut_name="Wave 管理控制台"
+    local shortcut_comment="Wave Tools 管理控制台"
+    local desktop_file="/usr/share/applications/wave-console.desktop"
 
     # 创建 .desktop 文件
     cat > "$desktop_file" << DESKTOP
@@ -606,7 +606,7 @@ Version=1.0
 Type=Application
 Name=${shortcut_name}
 Comment=${shortcut_comment}
-Exec=${INSTALL_DIR}/workspace-config.py
+Exec=${INSTALL_DIR}/wave-config.py
 Icon=utilities-terminal
 Terminal=false
 Categories=System;Settings;
@@ -635,13 +635,13 @@ DESKTOP
         fi
 
         if [[ -d "$user_desktop" ]]; then
-            cp "$desktop_file" "${user_desktop}/workspace-console.desktop" 2>/dev/null || true
+            cp "$desktop_file" "${user_desktop}/wave-console.desktop" 2>/dev/null || true
             # 获取目录所有者并设置权限
             local owner
             owner="$(stat -c '%U' "$home_dir" 2>/dev/null)"
             if [[ -n "$owner" && "$owner" != "root" ]]; then
-                chown "$owner" "${user_desktop}/workspace-console.desktop" 2>/dev/null || true
-                chmod 755 "${user_desktop}/workspace-console.desktop" 2>/dev/null || true
+                chown "$owner" "${user_desktop}/wave-console.desktop" 2>/dev/null || true
+                chmod 755 "${user_desktop}/wave-console.desktop" 2>/dev/null || true
             fi
         fi
     done
@@ -664,15 +664,15 @@ DESKTOP
 step_finish() {
     _msg_ok "安装完成!"
 
-    local finish_text="Workspace Tools 安装完成!\n\n"
+    local finish_text="Wave Tools 安装完成!\n\n"
     finish_text+="安装目录: ${INSTALL_DIR}\n"
-    finish_text+="管理控制台: 应用程序菜单 → Workspace 管理控制台\n"
-    finish_text+="命令行工具: ${INSTALL_DIR}/workspace-launcher.sh\n\n"
+    finish_text+="管理控制台: 应用程序菜单 → Wave 管理控制台\n"
+    finish_text+="命令行工具: ${INSTALL_DIR}/wave-launcher.sh\n\n"
     finish_text+="后续步骤:\n"
     finish_text+="  1. 导入授权文件 (如尚未导入)\n"
     finish_text+="  2. 修改管理员默认密码\n"
     finish_text+="  3. 运行管理控制台进行系统配置\n\n"
-    finish_text+="感谢使用 Workspace Tools!"
+    finish_text+="感谢使用 Wave Tools!"
 
     if [[ "$_USE_GUI" == true ]]; then
         zenity --info --title="安装完成" \
@@ -719,7 +719,7 @@ _parse_args() {
                 echo "U盘安装介质制作:"
                 echo "  1. 将 RPM 包复制到 U盘根目录"
                 echo "  2. 在目标机器挂载 U盘"
-                echo "  3. sudo dnf install /mnt/usb/workspace-tools-*.rpm"
+                echo "  3. sudo dnf install /mnt/usb/wave-*.rpm"
                 echo "  4. 安装后自动运行本向导"
                 exit 0
                 ;;

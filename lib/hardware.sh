@@ -9,7 +9,7 @@
 #   HW-004: 硬件兼容性检查 (CPU型号/系统版本/内存/磁盘)
 #
 # 使用方式:
-#   source /opt/workspace/lib/hardware.sh
+#   source /opt/wave/lib/hardware.sh
 #   hw_detect_cpu          # 执行后 HW_CPU_MODEL 等变量可用
 #   hw_check_virt          # 返回 0=已启用 1=未启用
 #   hw_collect_fingerprint # 执行后 HW_FINGERPRINT 等变量可用

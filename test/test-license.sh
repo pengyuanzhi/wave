@@ -148,7 +148,7 @@ generate_test_license() {
     # 计算签名
     local sign_content signature
     sign_content="$(echo "$content" | sort)"
-    signature="$(echo -n "$sign_content" | openssl dgst -sha256 -hmac "workspace-tools-hmac-key-2026" | awk '{print $NF}')"
+    signature="$(echo -n "$sign_content" | openssl dgst -sha256 -hmac "wave-hmac-key-2026" | awk '{print $NF}')"
 
     content="${content}"$'\n'"SIGNATURE=${signature}"
 

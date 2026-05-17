@@ -12,8 +12,8 @@
 #   LC-007: 防盗版 (时间回拨检测/黑名单/防篡改)
 #
 # 使用方式:
-#   source /opt/workspace/lib/hardware.sh
-#   source /opt/workspace/lib/license.sh
+#   source /opt/wave/lib/hardware.sh
+#   source /opt/wave/lib/license.sh
 #   license_check              # 返回 0=有效, 1=无效/过期/未激活
 #   license_get_version        # 输出版本信息
 #   license_export_fingerprint /path/to/output
@@ -31,12 +31,12 @@ _LICENSE_SH_LOADED=1
 # ============================================================================
 
 # License 存储目录
-_LICENSE_DIR="/opt/workspace/.license"
+_LICENSE_DIR="/opt/wave/.license"
 _LICENSE_FILE="${_LICENSE_DIR}/license.key"
 _BLACKLIST_FILE="${_LICENSE_DIR}/blacklist"
 
 # HMAC 签名密钥 (编译后通过 shc 保护)
-_LICENSE_SECRET="workspace-tools-hmac-key-2026"
+_LICENSE_SECRET="wave-hmac-key-2026"
 
 # 版本类型定义
 _LICENSE_VERSIONS=("trial" "standard" "enterprise" "batch")

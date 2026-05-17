@@ -13,8 +13,8 @@ NC='\033[0m'
 
 # 配置
 # 优先级: 环境变量 > 命令行参数 > 脚本所在目录
-if [ -n "$WORKSPACE_DIR" ]; then
-    SOURCE_DIR="$WORKSPACE_DIR"
+if [ -n "$WAVE_DIR" ]; then
+    SOURCE_DIR="$WAVE_DIR"
 elif [ -n "$1" ]; then
     SOURCE_DIR="$1"
 else
@@ -25,8 +25,8 @@ BUILD_DIR="${SOURCE_DIR}/build"
 DATE=$(date +%Y%m%d_%H%M%S)
 
 # 支持通过环境变量自定义安装目录
-INSTALL_DIR="${WORKSPACE_INSTALL_DIR:-/opt/workspace}"
-APP_NAME="workspace-tools"
+INSTALL_DIR="${WAVE_INSTALL_DIR:-/opt/wave}"
+APP_NAME="wave"
 
 echo -e "${BLUE}=========================================${NC}"
 echo -e "${BLUE}工作区编译脚本${NC}"
@@ -44,13 +44,13 @@ if [ ! -d "$SOURCE_DIR" ]; then
 fi
 
 # 步骤 1: 创建构建目录
-echo -e "${BLUE}[1/6] 创建构建目录...${NC}"
+echo -e "${BLUE}[1/7] 创建构建目录...${NC}"
 mkdir -p "$BUILD_DIR"
 echo -e "${GREEN}✓ 构建目录已创建${NC}"
 echo ""
 
 # 步骤 2: 检查编译工具
-echo -e "${BLUE}[2/6] 检查编译工具...${NC}"
+echo -e "${BLUE}[2/7] 检查编译工具...${NC}"
 
 # 检查 Python
 if command -v python3 >/dev/null 2>&1; then
@@ -264,11 +264,11 @@ create_staged_scripts() {
     echo -e "${BLUE}  创建内联暂存目录: ${STAGE_DIR}${NC}"
 
     local main_scripts=(
-        "workspace-launcher.sh"
-        "workspace-app.sh"
-        "workspace-connect.sh"
-        "workspace-license.sh"
-        "workspace-installer.sh"
+        "wave-launcher.sh"
+        "wave-app.sh"
+        "wave-connect.sh"
+        "wave-license.sh"
+        "wave-installer.sh"
     )
 
     local count=0
@@ -310,7 +310,7 @@ create_staged_scripts() {
 }
 
 # 步骤 3: 编译 Python 脚本
-echo -e "${BLUE}[3/6] 编译 Python 脚本...${NC}"
+echo -e "${BLUE}[3/7] 编译 Python 脚本...${NC}"
 PYTHON_SCRIPTS=($(find "$SOURCE_DIR" -maxdepth 1 -type f -name "*.py" | sort))
 
 if [ ${#PYTHON_SCRIPTS[@]} -eq 0 ]; then
@@ -372,7 +372,7 @@ fi
 # 步骤 4: 内联共享库到主脚本
 # 将 lib/*.sh 的内容直接嵌入各主脚本，替换 source 语句，
 # 编译后的二进制将不再依赖 lib/ 目录，防止源码泄露。
-echo -e "${BLUE}[4/6] 内联共享库到主脚本...${NC}"
+echo -e "${BLUE}[4/7] 内联共享库到主脚本...${NC}"
 
 # 检查 lib/ 目录是否存在
 if [ -d "${SOURCE_DIR}/lib" ]; then
@@ -395,7 +395,7 @@ else
 fi
 
 # 步骤 5: 编译 Bash 脚本（从暂存目录）
-echo -e "${BLUE}[5/6] 编译 Bash 脚本...${NC}"
+echo -e "${BLUE}[5/7] 编译 Bash 脚本...${NC}"
 
 # 从暂存目录查找脚本（已内联 lib 的版本）
 BASH_SCRIPTS=($(find "$STAGE_DIR" -maxdepth 1 -type f -name "*.sh" | sort))
@@ -469,11 +469,16 @@ if [ -n "${STAGE_DIR:-}" ] && [ "$STAGE_DIR" != "$SOURCE_DIR" ] && [ -d "$STAGE_
 fi
 
 # 步骤 6: 复制其他文件
-echo -e "${BLUE}[6/6] 复制其他必要文件...${NC}"
+echo -e "${BLUE}[6/7] 复制其他必要文件...${NC}"
 
-if [ -f "${SOURCE_DIR}/workspace.conf" ]; then
-    cp "${SOURCE_DIR}/workspace.conf" "${BUILD_DIR}/"
-    echo -e "${GREEN}✓ 已复制: workspace.conf${NC}"
+if [ -f "${SOURCE_DIR}/wave.conf" ]; then
+    cp "${SOURCE_DIR}/wave.conf" "${BUILD_DIR}/"
+    echo -e "${GREEN}✓ 已复制: wave.conf${NC}"
+fi
+
+if [ -f "${SOURCE_DIR}/WaveVM.xml" ]; then
+    cp "${SOURCE_DIR}/WaveVM.xml" "${BUILD_DIR}/"
+    echo -e "${GREEN}✓ 已复制: WaveVM.xml${NC}"
 fi
 
 if [ -d "${SOURCE_DIR}/apps" ]; then
@@ -491,13 +496,13 @@ fi
 # 这防止了 License HMAC 密钥和反盗版逻辑等敏感源码被暴露
 echo -e "${GREEN}✓ lib/ 已内联，不输出到构建目录（源码保护）${NC}"
 
-# 复制 etc/ 配置文件目录 (hygon-cpu-list.conf, workspace-license.service)
+# 复制 etc/ 配置文件目录 (hygon-cpu-list.conf, wave-license.service)
 if [ -d "${SOURCE_DIR}/etc" ]; then
     cp -r "${SOURCE_DIR}/etc" "${BUILD_DIR}/"
     echo -e "${GREEN}✓ 已复制: etc/ 目录 ($(ls "${SOURCE_DIR}/etc" 2>/dev/null | wc -l) 个配置文件)${NC}"
 fi
 
-# 注意: workspace-license.sh 和 workspace-installer.sh 不再单独复制
+# 注意: wave-license.sh 和 wave-installer.sh 不再单独复制
 # 它们已通过步骤 5 的 shc 编译为二进制文件，无需再复制源码
 
 echo ""
@@ -509,7 +514,7 @@ if [ "$(whoami)" != "root" ]; then
     echo "需要 root 权限"
     exit 1
 fi
-TARGET="${WORKSPACE_DIR:-/opt/workspace}"
+TARGET="${WAVE_DIR:-/opt/wave}"
 mkdir -p "$TARGET"
 cp -r "$(dirname "$0")"/* "$TARGET/"
 chmod +x "$TARGET"/* "$TARGET/bin/"* 2>/dev/null
@@ -532,6 +537,82 @@ EOF
 
 # 清理
 rm -rf "$SOURCE_DIR/__pycache__" 2>/dev/null || true
+
+# ============================================================================
+# 步骤 7: 构建 FreeRDP3 并提取到构建目录
+# FreeRDP3 将被打包进 wave RPM，不作为独立包
+# ============================================================================
+echo ""
+echo -e "${BLUE}[7/7] 构建 FreeRDP3...${NC}"
+
+FREERDP3_DIR="${BUILD_DIR}/freerdp3"
+
+if [ -d "$FREERDP3_DIR" ] && [ -f "${FREERDP3_DIR}/bin/wave-rdp" ]; then
+    echo -e "${GREEN}✓ FreeRDP3 已存在于构建目录${NC}"
+else
+    FREERDP3_RPM=""
+    # 查找已有的 freerdp3 RPM
+    if [ -d "${SOURCE_DIR}/rpmbuild/RPMS" ]; then
+        FREERDP3_RPM=$(find "${SOURCE_DIR}/rpmbuild/RPMS" -name "freerdp3-*.rpm" -type f 2>/dev/null | head -1)
+    fi
+
+    if [ -z "$FREERDP3_RPM" ] && [ -f "${SOURCE_DIR}/build_freerdp3_rpm.sh" ]; then
+        echo -e "${YELLOW}构建 FreeRDP3 RPM（需要 root 权限，耗时约 10-30 分钟）...${NC}"
+        if [ "$(id -u)" -ne 0 ]; then
+            sudo bash "${SOURCE_DIR}/build_freerdp3_rpm.sh"
+        else
+            bash "${SOURCE_DIR}/build_freerdp3_rpm.sh"
+        fi
+        FREERDP3_RPM=$(find "${SOURCE_DIR}/rpmbuild/RPMS" -name "freerdp3-*.rpm" -type f 2>/dev/null | head -1)
+    fi
+
+    if [ -n "$FREERDP3_RPM" ]; then
+        echo -e "${GREEN}✓ FreeRDP3 RPM: $(basename "$FREERDP3_RPM")${NC}"
+        echo "提取 FreeRDP3 文件到构建目录..."
+
+        # 清理旧的
+        rm -rf "$FREERDP3_DIR"
+        mkdir -p "${FREERDP3_DIR}/bin" "${FREERDP3_DIR}/lib"
+
+        # 用 rpm2cpio 解压 RPM，提取到临时目录
+        FREERDP3_TMP="$(mktemp -d)"
+        cd "$FREERDP3_TMP"
+        rpm2cpio "$FREERDP3_RPM" | cpio -idm 2>/dev/null
+
+        # 复制二进制文件（重命名为 wave-rdp）
+        if [ -f "${FREERDP3_TMP}/usr/bin/xfreerdp3" ]; then
+            cp "${FREERDP3_TMP}/usr/bin/xfreerdp3" "${FREERDP3_DIR}/bin/wave-rdp"
+            chmod 755 "${FREERDP3_DIR}/bin/wave-rdp"
+            echo -e "  ${GREEN}✓ wave-rdp${NC}"
+        fi
+
+        # 复制共享库 (.so.*)
+        if [ -d "${FREERDP3_TMP}/usr/lib64" ]; then
+            cp -a "${FREERDP3_TMP}/usr/lib64"/lib*.so.* "${FREERDP3_DIR}/lib/" 2>/dev/null || true
+            # 复制 FreeRDP3 插件目录
+            if [ -d "${FREERDP3_TMP}/usr/lib64/freerdp3" ]; then
+                cp -a "${FREERDP3_TMP}/usr/lib64/freerdp3" "${FREERDP3_DIR}/lib/"
+            fi
+        fi
+
+        # 修补 RPATH，使其找到内嵌的库
+        if command -v patchelf &>/dev/null && [ -f "${FREERDP3_DIR}/bin/wave-rdp" ]; then
+            patchelf --set-rpath "\$ORIGIN/../lib" "${FREERDP3_DIR}/bin/wave-rdp" 2>/dev/null || true
+        fi
+
+        # 清理临时目录
+        rm -rf "$FREERDP3_TMP"
+        cd "$SOURCE_DIR"
+
+        # 统计
+        FREERDP3_BIN_SIZE=$(du -h "${FREERDP3_DIR}/bin/wave-rdp" 2>/dev/null | cut -f1)
+        FREERDP3_LIB_COUNT=$(find "${FREERDP3_DIR}/lib" -name "*.so*" 2>/dev/null | wc -l)
+        echo -e "  ${GREEN}✓ wave-rdp (${FREERDP3_BIN_SIZE}), ${FREERDP3_LIB_COUNT} 个共享库${NC}"
+    else
+        echo -e "${RED}✗ FreeRDP3 构建失败${NC}"
+        echo -e "${YELLOW}可手动构建: sudo bash build_freerdp3_rpm.sh${NC}"
+    fi
+fi
 
 echo ""
 echo -e "${BLUE}=========================================${NC}"
@@ -567,7 +648,7 @@ echo ""
 echo -e "${YELLOW}文件大小:${NC}"
 echo ""
 
-find "$BUILD_DIR" -name "workspace-*" -type f | while read file; do
+find "$BUILD_DIR" -name "wave-*" -type f | while read file; do
     if [ -x "$file" ]; then
         size=$(du -h "$file" | cut -f1)
         name=$(basename "$file")
@@ -578,7 +659,7 @@ done
 echo ""
 echo -e "${BLUE}下一步:${NC}"
 echo ""
-echo "1. 测试: cd ${BUILD_DIR} && ./workspace-launcher help"
+echo "1. 测试: cd ${BUILD_DIR} && ./wave-launcher help"
 echo "2. 安装: cd ${BUILD_DIR} && sudo ./install.sh"
 echo "3. 打包: ./package-rpm.sh (创建可通过 dnf 安装的 RPM 包)"
 echo ""

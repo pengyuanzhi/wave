@@ -5,13 +5,13 @@
 # 测试范围:
 #   1. Library sourcing — 各 lib/*.sh 可正常 source，关键函数存在
 #   2. Hardware→License chain — 指纹采集→License 检查链路，无 License 时优雅失败
-#   3. Launcher integration — workspace-launcher.sh 引用了 license/hw/log
-#   4. App management — workspace-app.sh 在 Exec 行引用 license_check
-#   5. Config integration — workspace-config.py 引用了 recommend_config/virtio/network
+#   3. Launcher integration — wave-launcher.sh 引用了 license/hw/log
+#   4. App management — wave-app.sh 在 Exec 行引用 license_check
+#   5. Config integration — wave-config.py 引用了 recommend_config/virtio/network
 #   6. Logging — lib/*.sh 中使用了 log_info/log_error
 #   7. File structure — 所有必要文件存在
-#   8. RPM spec — workspace-tools.spec 包含 lib/, etc/, workspace-license
-#   9. Compile script — compile.sh 包含 lib/, etc/, workspace-license
+#   8. RPM spec — wave.spec 包含 lib/, etc/, wave-license
+#   9. Compile script — compile.sh 包含 lib/, etc/, wave-license
 #  10. License flow — 模拟 License 导入/解析/验证
 #
 # 使用方式:
@@ -206,17 +206,17 @@ tc02_hw_license_chain() {
 }
 
 # ============================================================================
-# TC-03: Launcher integration — workspace-launcher.sh 引用集成点
+# TC-03: Launcher integration — wave-launcher.sh 引用集成点
 # ============================================================================
 tc03_launcher_integration() {
     test_start "TC-03: Launcher integration"
 
-    local launcher="${PROJECT_ROOT}/workspace-launcher.sh"
+    local launcher="${PROJECT_ROOT}/wave-launcher.sh"
     if [[ ! -f "$launcher" ]]; then
-        test_fail "workspace-launcher.sh 不存在"
+        test_fail "wave-launcher.sh 不存在"
         return
     fi
-    test_pass "workspace-launcher.sh 存在"
+    test_pass "wave-launcher.sh 存在"
 
     for keyword in "license_check" "hw_detect_cpu" "log_info"; do
         if grep -q "$keyword" "$launcher"; then
@@ -228,46 +228,46 @@ tc03_launcher_integration() {
 }
 
 # ============================================================================
-# TC-04: App management — workspace-app.sh 引用 license_check
+# TC-04: App management — wave-app.sh 引用 license_check
 # ============================================================================
 tc04_app_management() {
     test_start "TC-04: App management"
 
-    local app="${PROJECT_ROOT}/workspace-app.sh"
+    local app="${PROJECT_ROOT}/wave-app.sh"
     if [[ ! -f "$app" ]]; then
-        test_fail "workspace-app.sh 不存在"
+        test_fail "wave-app.sh 不存在"
         return
     fi
-    test_pass "workspace-app.sh 存在"
+    test_pass "wave-app.sh 存在"
 
     if grep -q "license_check" "$app"; then
-        test_pass "workspace-app.sh 引用了 license_check"
+        test_pass "wave-app.sh 引用了 license_check"
     else
-        test_fail "workspace-app.sh 未引用 license_check"
+        test_fail "wave-app.sh 未引用 license_check"
     fi
 
     # 验证 license_check 出现在执行路径中 (非注释行)
     local exec_count
     exec_count="$(grep -v '^\s*#' "$app" | grep -c "license_check" || true)"
     if [[ "$exec_count" -gt 0 ]]; then
-        test_pass "workspace-app.sh Exec 行中 license_check 出现 ${exec_count} 次"
+        test_pass "wave-app.sh Exec 行中 license_check 出现 ${exec_count} 次"
     else
-        test_fail "workspace-app.sh Exec 行中无 license_check 调用"
+        test_fail "wave-app.sh Exec 行中无 license_check 调用"
     fi
 }
 
 # ============================================================================
-# TC-05: Config integration — workspace-config.py 引用关键字
+# TC-05: Config integration — wave-config.py 引用关键字
 # ============================================================================
 tc05_config_integration() {
     test_start "TC-05: Config integration"
 
-    local config="${PROJECT_ROOT}/workspace-config.py"
+    local config="${PROJECT_ROOT}/wave-config.py"
     if [[ ! -f "$config" ]]; then
-        test_fail "workspace-config.py 不存在"
+        test_fail "wave-config.py 不存在"
         return
     fi
-    test_pass "workspace-config.py 存在"
+    test_pass "wave-config.py 存在"
 
     for keyword in "recommend_config" "virtio" "network"; do
         if grep -q "$keyword" "$config"; then
@@ -333,15 +333,15 @@ tc07_file_structure() {
         "lib/license.sh"
         "lib/permission.sh"
         "etc/hygon-cpu-list.conf"
-        "etc/workspace-license.service"
-        "workspace-launcher.sh"
-        "workspace-app.sh"
-        "workspace-license.sh"
-        "workspace-config.py"
-        "workspace-connect.sh"
-        "workspace-installer.sh"
-        "workspace-console.py"
-        "workspace-tools.spec"
+        "etc/wave-license.service"
+        "wave-launcher.sh"
+        "wave-app.sh"
+        "wave-license.sh"
+        "wave-config.py"
+        "wave-connect.sh"
+        "wave-installer.sh"
+        "wave-console.py"
+        "wave.spec"
         "compile.sh"
     )
 
@@ -355,19 +355,19 @@ tc07_file_structure() {
 }
 
 # ============================================================================
-# TC-08: RPM spec — workspace-tools.spec 包含关键路径
+# TC-08: RPM spec — wave.spec 包含关键路径
 # ============================================================================
 tc08_rpm_spec() {
     test_start "TC-08: RPM spec"
 
-    local spec="${PROJECT_ROOT}/workspace-tools.spec"
+    local spec="${PROJECT_ROOT}/wave.spec"
     if [[ ! -f "$spec" ]]; then
-        test_fail "workspace-tools.spec 不存在"
+        test_fail "wave.spec 不存在"
         return
     fi
-    test_pass "workspace-tools.spec 存在"
+    test_pass "wave.spec 存在"
 
-    for pattern in "lib/" "etc/" "workspace-license"; do
+    for pattern in "lib/" "etc/" "wave-license"; do
         if grep -q "$pattern" "$spec"; then
             test_pass "spec 包含 ${pattern}"
         else
@@ -389,7 +389,7 @@ tc09_compile_script() {
     fi
     test_pass "compile.sh 存在"
 
-    for pattern in "lib/" "etc/" "workspace-license"; do
+    for pattern in "lib/" "etc/" "wave-license"; do
         if grep -q "$pattern" "$compile"; then
             test_pass "compile.sh 包含 ${pattern}"
         else
@@ -440,7 +440,7 @@ VM_LIMIT=${test_vm_limit}"
 
     # 计算签名
     local computed_sig
-    computed_sig="$(echo "$license_plain" | sort | openssl dgst -sha256 -hmac "workspace-tools-hmac-key-2026" 2>/dev/null | awk '{print $NF}')"
+    computed_sig="$(echo "$license_plain" | sort | openssl dgst -sha256 -hmac "wave-hmac-key-2026" 2>/dev/null | awk '{print $NF}')"
 
     if [[ -n "$computed_sig" ]]; then
         test_pass "HMAC-SHA256 签名计算成功: ${computed_sig:0:16}..."
@@ -535,7 +535,7 @@ SIGNATURE=${computed_sig}"
 # ============================================================================
 
 echo -e "${BLUE}========================================${NC}"
-echo -e "${BLUE}  workspace-tools 集成测试${NC}"
+echo -e "${BLUE}  wave 集成测试${NC}"
 echo -e "${BLUE}  环境: $(id -un)@$(hostname)$(hostname -d 2>/dev/null | sed 's/^/./')  $(date '+%Y-%m-%d %H:%M:%S')${NC}"
 echo -e "${BLUE}========================================${NC}"
 

@@ -6,10 +6,10 @@
 
 | 组件 | 说明 |
 |------|------|
-| **workspace-launcher** | 应用启动器 — 管理虚拟机生命周期启动 Windows 应用 |
-| **workspace-connect** | 远程桌面连接工具 — 交互式连接到远程工作区 |
-| **workspace-config** | 虚拟机图形化配置工具 — 配置 CPU/内存/磁盘/设备透传 |
-| **workspace-app** | 应用管理工具 — 添加、删除、列出 Windows 应用 |
+| **wave-launcher** | 应用启动器 — 管理虚拟机生命周期启动 Windows 应用 |
+| **wave-connect** | 远程桌面连接工具 — 交互式连接到远程工作区 |
+| **wave-config** | 虚拟机图形化配置工具 — 配置 CPU/内存/磁盘/设备透传 |
+| **wave-app** | 应用管理工具 — 添加、删除、列出 Windows 应用 |
 
 ## 核心功能
 
@@ -57,10 +57,10 @@
 
 ### 配置
 
-编辑 `workspace.conf`：
+编辑 `wave.conf`：
 
 ```bash
-VM_NAME="WorkspaceVM"
+VM_NAME="WaveVM"
 WS_IP="192.168.122.28"
 WS_USER="your_username"
 WS_PASS="your_password"
@@ -70,16 +70,16 @@ WS_PASS="your_password"
 
 ```bash
 # 启动 Windows 应用
-./workspace-launcher <应用名>
+./wave-launcher <应用名>
 
 # 连接远程桌面
-./workspace-connect remote
+./wave-connect remote
 
 # 图形化配置虚拟机
-sudo ./workspace-config
+sudo ./wave-config
 
 # 管理应用
-./workspace-app add          # 添加应用
-./workspace-app list         # 列出应用
-./workspace-app remove <名称>  # 删除应用
+./wave-app add          # 添加应用
+./wave-app list         # 列出应用
+./wave-app remove <名称>  # 删除应用
 ```

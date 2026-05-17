@@ -102,7 +102,7 @@ if [[ ! -f "$LIB_PATH" ]]; then
 fi
 
 # 设置测试日志目录
-export WORKSPACE_LOG_DIR="$TEST_LOG_DIR"
+export WAVE_LOG_DIR="$TEST_LOG_DIR"
 
 # shellcheck source=../lib/logger.sh
 source "$LIB_PATH"
@@ -360,10 +360,10 @@ fi
 test_start "MO-002: log_export 一键日志导出"
 
 # 清理之前的测试导出文件
-rm -f /tmp/workspace-logs-*.tar.gz 2>/dev/null || true
+rm -f /tmp/wave-logs-*.tar.gz 2>/dev/null || true
 
 # 重新初始化并写入一些日志
-WORKSPACE_LOG_DIR="$TEST_LOG_DIR"
+WAVE_LOG_DIR="$TEST_LOG_DIR"
 source "$LIB_PATH"
 log_init &>/dev/null
 log_info vm "导出测试日志" &>/dev/null
@@ -383,7 +383,7 @@ else
 fi
 
 # 测试: 导出文件已生成
-export_file="$(ls -t /tmp/workspace-logs-*.tar.gz 2>/dev/null | head -1)"
+export_file="$(ls -t /tmp/wave-logs-*.tar.gz 2>/dev/null | head -1)"
 if [[ -n "$export_file" ]] && [[ -f "$export_file" ]]; then
     test_pass "导出文件已生成: $(basename "$export_file")"
 else
@@ -422,34 +422,34 @@ fi
 
 # 测试: 导出文件命名格式
 if [[ -n "$export_file" ]]; then
-    if echo "$export_file" | grep -qE '/tmp/workspace-logs-[0-9]{8}-[0-9]{6}\.tar\.gz$'; then
-        test_pass "导出文件命名格式正确 (workspace-logs-YYYYMMDD-HHMMSS.tar.gz)"
+    if echo "$export_file" | grep -qE '/tmp/wave-logs-[0-9]{8}-[0-9]{6}\.tar\.gz$'; then
+        test_pass "导出文件命名格式正确 (wave-logs-YYYYMMDD-HHMMSS.tar.gz)"
     else
         test_fail "导出文件命名格式不正确: $(basename "$export_file")"
     fi
 fi
 
 # ============================================================================
-# 测试: WORKSPACE_LOG_DIR 环境变量
+# 测试: WAVE_LOG_DIR 环境变量
 # ============================================================================
 
-test_start "WORKSPACE_LOG_DIR 环境变量配置"
+test_start "WAVE_LOG_DIR 环境变量配置"
 
 # 使用新的临时目录验证环境变量
 CUSTOM_LOG_DIR="$(mktemp -d /tmp/test-logger-custom-XXXXXX)"
 trap 'rm -rf "$CUSTOM_LOG_DIR" 2>/dev/null; _cleanup' EXIT
 
 # 重新加载库，使用自定义目录
-export WORKSPACE_LOG_DIR="$CUSTOM_LOG_DIR"
+export WAVE_LOG_DIR="$CUSTOM_LOG_DIR"
 unset _LOGGER_SH_LOADED
 source "$LIB_PATH"
 
 log_init &>/dev/null
 
 if [[ -d "${CUSTOM_LOG_DIR}/vm" ]]; then
-    test_pass "自定义 WORKSPACE_LOG_DIR 生效: ${CUSTOM_LOG_DIR}"
+    test_pass "自定义 WAVE_LOG_DIR 生效: ${CUSTOM_LOG_DIR}"
 else
-    test_fail "自定义 WORKSPACE_LOG_DIR 未生效"
+    test_fail "自定义 WAVE_LOG_DIR 未生效"
 fi
 
 log_info vm "自定义目录测试" &>/dev/null
@@ -461,7 +461,7 @@ else
 fi
 
 # 恢复原始测试目录
-export WORKSPACE_LOG_DIR="$TEST_LOG_DIR"
+export WAVE_LOG_DIR="$TEST_LOG_DIR"
 rm -rf "$CUSTOM_LOG_DIR" 2>/dev/null || true
 
 # ============================================================================

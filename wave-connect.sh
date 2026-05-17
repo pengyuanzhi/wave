@@ -1,13 +1,14 @@
 #!/bin/bash
 
 # 工作区连接工具 - 产品版
-# Workspace Connection Tool
+# Wave Connection Tool
 
 set -e
 
 # 版本信息
 VERSION="1.5.0"
 PRODUCT_NAME="工作区连接工具"
+RDP_CLIENT=""
 
 # 默认配置参数（硬编码）
 DEFAULT_SCALE=100
@@ -53,7 +54,7 @@ show_help() {
     cat << EOF
 $PRODUCT_NAME v$VERSION
 
-使用方法: workspace-connect <命令> [选项]
+使用方法: wave-connect <命令> [选项]
 
 可用命令:
   remote, connect      连接到远程工作区
@@ -66,25 +67,25 @@ $PRODUCT_NAME v$VERSION
   -h, --help          显示帮助信息
 
 环境变量:
-  WORKSPACE_CONFIG    配置文件路径
+  WAVE_CONFIG    配置文件路径
 
 配置说明:
-  默认位置: ./workspace.conf (程序所在目录)
+  默认位置: ./wave.conf (程序所在目录)
   备选位置: ~/.config/appsphere/appsphere.conf (向后兼容)
   自动查找: 支持多用户配置文件自动发现
 
 使用示例:
   # 连接到远程工作区
-  workspace-connect remote
+  wave-connect remote
   
   # 查看当前状态
-  workspace-connect status
+  wave-connect status
   
   # 使用指定配置连接
-  workspace-connect remote -c /path/to/config.conf
+  wave-connect remote -c /path/to/config.conf
 
   # 使用简化命令
-  workspace-connect
+  wave-connect
   ws-connect
 
 EOF
@@ -102,7 +103,7 @@ show_status() {
     echo ""
     
     # 检查连接工具
-    if [ -x "/usr/local/bin/xfreerdp" ]; then
+    if [ -x "/opt/wave/bin/wave-rdp" ] || [ -x "/usr/bin/wave-rdp" ] || command -v wave-rdp &>/dev/null; then
         echo -e "  ${GREEN}✓${NC} 远程连接工具: 已就绪"
     else
         echo -e "  ${RED}✗${NC} 远程连接工具: 未安装"
@@ -135,11 +136,11 @@ read_config() {
     if [ -n "$CONFIG_FILE_PATH" ]; then
         config_file="$CONFIG_FILE_PATH"
     # 2. 使用环境变量
-    elif [ -n "$WORKSPACE_CONFIG" ]; then
-        config_file="$WORKSPACE_CONFIG"
+    elif [ -n "$WAVE_CONFIG" ]; then
+        config_file="$WAVE_CONFIG"
     # 3. 固定安装路径
-    elif [ -f "/opt/workspace/workspace.conf" ]; then
-        config_file="/opt/workspace/workspace.conf"
+    elif [ -f "/opt/wave/wave.conf" ]; then
+        config_file="/opt/wave/wave.conf"
     # 4. 查找用户主目录下的配置文件
     elif [ -f "$HOME/.config/appsphere/appsphere.conf" ]; then
         config_file="$HOME/.config/appsphere/appsphere.conf"
@@ -195,9 +196,9 @@ update_config() {
     local username="$2"
     local password="$3"
 
-    # 固定写入 /opt/workspace/workspace.conf
+    # 固定写入 /opt/wave/wave.conf
     if [ -z "$CONFIG_FILE" ]; then
-        CONFIG_FILE="/opt/workspace/workspace.conf"
+        CONFIG_FILE="/opt/wave/wave.conf"
     fi
     
     # 确保目录存在
@@ -206,8 +207,8 @@ update_config() {
     # 如果配置文件不存在，创建新文件
     if [ ! -f "$CONFIG_FILE" ]; then
         cat > "$CONFIG_FILE" << EOF
-# Workspace Connect 配置文件
-# 将此文件与 workspace-connect 放在同一个目录下使用
+# Wave Connect 配置文件
+# 将此文件与 wave-connect 放在同一个目录下使用
 
 # 工作区信息
 WS_IP="$host"
@@ -252,7 +253,7 @@ EOF
     if [ "$updated" = false ]; then
         cat >> "$temp_file" << EOF
 
-# Workspace Connect 配置文件
+# Wave Connect 配置文件
 WS_IP="$host"
 WS_USER="$username"
 WS_PASS="$password"
@@ -266,9 +267,15 @@ EOF
 
 # 检查连接工具
 check_tool() {
-    if [ ! -x "/usr/local/bin/xfreerdp" ]; then
+    if [ -x "/opt/wave/bin/wave-rdp" ]; then
+        RDP_CLIENT="/opt/wave/bin/wave-rdp"
+    elif [ -x "/usr/bin/wave-rdp" ]; then
+        RDP_CLIENT="/usr/bin/wave-rdp"
+    elif command -v wave-rdp &>/dev/null; then
+        RDP_CLIENT="wave-rdp"
+    else
         print_error "未找到连接工具"
-        echo "请确保已正确安装工作区连接工具"
+        echo "请确保已正确安装 Wave (包含 FreeRDP3)"
         exit 1
     fi
 }
@@ -393,7 +400,7 @@ connect_remote() {
     print_separator
     
     # 构建连接命令
-    local cmd="/usr/local/bin/xfreerdp"
+    local cmd="$RDP_CLIENT"
     cmd="$cmd /v:$host:3389"
     cmd="$cmd /u:$username"
     cmd="$cmd /p:$password"
@@ -474,7 +481,7 @@ case "$COMMAND" in
         show_help
         echo ""
         echo -e "${YELLOW}配置文件路径: ${BLUE}$HOME/.config/appsphere/appsphere.conf${NC}"
-        echo -e "${YELLOW}或者使用: ${BLUE}workspace-connect remote -c <配置文件路径>${NC}"
+        echo -e "${YELLOW}或者使用: ${BLUE}wave-connect remote -c <配置文件路径>${NC}"
         echo ""
         ;;
     *)

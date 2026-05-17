@@ -100,7 +100,7 @@ _reset_perm_library() {
 # 加载库 (使用测试目录)
 _load_library() {
     _reset_perm_library
-    export WORKSPACE_LOG_DIR="$TEST_LOG_DIR"
+    export WAVE_LOG_DIR="$TEST_LOG_DIR"
 
     # 通过覆盖内部常量的方式使用测试目录
     # 先 source 库文件，再覆盖路径
@@ -132,7 +132,7 @@ echo -e "${GREEN}✓ 库文件存在: ${LIB_PATH}${NC}"
 
 # 加载 logger.sh (可选)
 if [[ -f "$LOGGER_PATH" ]]; then
-    export WORKSPACE_LOG_DIR="$TEST_LOG_DIR"
+    export WAVE_LOG_DIR="$TEST_LOG_DIR"
     # shellcheck source=../lib/logger.sh
     source "$LOGGER_PATH"
     log_init &>/dev/null || true

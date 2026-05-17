@@ -1,19 +1,19 @@
 #!/bin/bash
 # ============================================================================
-# workspace-license.sh — License 授权守护进程
+# wave-license.sh — License 授权守护进程
 # ============================================================================
 # 功能:
 #   以 systemd 服务运行，定期验证 License 有效性
 #   LC-005: 启动时定期验证 (每 5 分钟)
 #
 # 使用方式:
-#   直接运行: /opt/workspace/workspace-license.sh
-#   systemd:  systemctl start workspace-license
-#             systemctl enable workspace-license
+#   直接运行: /opt/wave/wave-license.sh
+#   systemd:  systemctl start wave-license
+#             systemctl enable wave-license
 # ============================================================================
 
 # 防止重复运行 (可重入保护)
-_LICENSE_DAEMON_LOCK="/var/run/workspace-license.pid"
+_LICENSE_DAEMON_LOCK="/var/run/wave-license.pid"
 
 # 定位脚本所在目录
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

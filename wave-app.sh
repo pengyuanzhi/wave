@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # 工作区应用管理工具
-# Workspace Application Management Tool
+# Wave Application Management Tool
 
 set -e
 
@@ -16,8 +16,8 @@ BLUE='\033[0;34m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
-# 工作区根目录（固定路径，可通过环境变量 WORKSPACE_DIR 覆盖）
-SCRIPT_DIR="${WORKSPACE_DIR:-/opt/workspace}"
+# 工作区根目录（固定路径，可通过环境变量 WAVE_DIR 覆盖）
+SCRIPT_DIR="${WAVE_DIR:-/opt/wave}"
 
 # 检测实际用户（处理 sudo 情况）
 # 优先级：SUDO_USER > pkexec 环境变量 > 登录用户
@@ -33,7 +33,7 @@ REAL_HOME="$(getent passwd "$REAL_USER" 2>/dev/null | cut -d: -f6)"
 
 # 始终使用当前工作目录
 APPS_DIR="$SCRIPT_DIR/apps"
-LAUNCHER_SCRIPT="$SCRIPT_DIR/bin/workspace-launcher"
+LAUNCHER_SCRIPT="$SCRIPT_DIR/bin/wave-launcher"
 
 # 加载共享库
 LIB_DIR="$SCRIPT_DIR/lib"
@@ -229,20 +229,20 @@ _has_desktop_shortcut() {
     local app_name="$1"
     local desktop_dir="${REAL_HOME}/Desktop"
     [ ! -d "$desktop_dir" ] && desktop_dir="${REAL_HOME}/桌面"
-    [ -f "${desktop_dir}/workspace-${app_name}.desktop" ]
+    [ -f "${desktop_dir}/wave-${app_name}.desktop" ]
 }
 
 # 检查系统菜单项是否存在
 _has_menu_entry() {
     local app_name="$1"
-    [ -f "/usr/share/applications/workspace-${app_name}.desktop" ]
+    [ -f "/usr/share/applications/wave-${app_name}.desktop" ]
 }
 
 # 检查任务栏固定是否存在
 _has_taskbar_pin() {
     local app_name="$1"
     if is_ukui; then
-        [ -f "${REAL_HOME}/.config/ukui/panel/workspace-${app_name}.desktop" ]
+        [ -f "${REAL_HOME}/.config/ukui/panel/wave-${app_name}.desktop" ]
     else
         return 1
     fi
@@ -492,9 +492,9 @@ remove_app() {
     fi
 
     # 删除桌面快捷方式
-    local desktop_file="${REAL_HOME}/Desktop/workspace-${app_name}.desktop"
+    local desktop_file="${REAL_HOME}/Desktop/wave-${app_name}.desktop"
     if [ ! -f "$desktop_file" ]; then
-        desktop_file="${REAL_HOME}/桌面/workspace-${app_name}.desktop"
+        desktop_file="${REAL_HOME}/桌面/wave-${app_name}.desktop"
     fi
     if [ -f "$desktop_file" ]; then
         read -p "确认删除桌面快捷方式? [Y/n]: " confirm
@@ -505,7 +505,7 @@ remove_app() {
     fi
 
     # 删除系统菜单项
-    local menu_file="/usr/share/applications/workspace-${app_name}.desktop"
+    local menu_file="/usr/share/applications/wave-${app_name}.desktop"
     if [ -f "$menu_file" ]; then
         read -p "确认删除系统菜单项? [Y/n]: " confirm
         if [ "$confirm" != "n" ] && [ "$confirm" != "N" ]; then
@@ -516,7 +516,7 @@ remove_app() {
 
     # 删除任务栏固定
     if is_ukui; then
-        local pin_file="${REAL_HOME}/.config/ukui/panel/workspace-${app_name}.desktop"
+        local pin_file="${REAL_HOME}/.config/ukui/panel/wave-${app_name}.desktop"
         if [ -f "$pin_file" ]; then
             rm -f "$pin_file" 2>/dev/null
             show_success "已移除任务栏固定"
@@ -812,7 +812,7 @@ create_desktop_shortcut() {
     # 确保默认图标存在
     _ensure_default_icon
 
-    local desktop_file="${desktop_dir}/workspace-${APP_NAME}.desktop"
+    local desktop_file="${desktop_dir}/wave-${APP_NAME}.desktop"
 
     # 确定图标路径
     local icon_path
@@ -831,7 +831,7 @@ create_desktop_shortcut() {
 Version=1.0
 Type=Application
 Name=${APP_NAME}
-Comment=${APP_DESCRIPTION:-Workspace Application}
+Comment=${APP_DESCRIPTION:-Wave Application}
 Exec=${exec_line}
 Icon=${icon_path}
 Terminal=false
@@ -864,7 +864,7 @@ create_menu_entry() {
     # 确保默认图标存在
     _ensure_default_icon
 
-    local menu_file="${menu_dir}/workspace-${APP_NAME}.desktop"
+    local menu_file="${menu_dir}/wave-${APP_NAME}.desktop"
 
     # 确定图标路径
     local icon_path
@@ -883,7 +883,7 @@ create_menu_entry() {
 Version=1.0
 Type=Application
 Name=${APP_NAME}
-Comment=${APP_DESCRIPTION:-Workspace Application}
+Comment=${APP_DESCRIPTION:-Wave Application}
 Exec=${exec_line}
 Icon=${icon_path}
 Terminal=false
@@ -932,7 +932,7 @@ pin_to_taskbar() {
 _pin_ukui() {
     local app_name="$1"
     local panel_dir="${REAL_HOME}/.config/ukui/panel"
-    local pin_file="${panel_dir}/workspace-${app_name}.desktop"
+    local pin_file="${panel_dir}/wave-${app_name}.desktop"
 
     mkdir -p "$panel_dir" 2>/dev/null || {
         show_error "无法创建面板配置目录: ${panel_dir}"
@@ -952,7 +952,7 @@ _pin_ukui() {
 Version=1.0
 Type=Application
 Name=${app_name}
-Comment=${_APP_DESCRIPTION:-Workspace Application}
+Comment=${_APP_DESCRIPTION:-Wave Application}
 Exec=${exec_line}
 Icon=${icon_path}
 Terminal=false
@@ -972,10 +972,10 @@ _pin_generic() {
     local app_name="$1"
 
     # 检查是否有系统菜单项，如果有则复制
-    local menu_file="/usr/share/applications/workspace-${app_name}.desktop"
-    local desktop_file="${REAL_HOME}/Desktop/workspace-${app_name}.desktop"
+    local menu_file="/usr/share/applications/wave-${app_name}.desktop"
+    local desktop_file="${REAL_HOME}/Desktop/wave-${app_name}.desktop"
     if [ ! -d "$desktop_file" ]; then
-        desktop_file="${REAL_HOME}/桌面/workspace-${app_name}.desktop"
+        desktop_file="${REAL_HOME}/桌面/wave-${app_name}.desktop"
     fi
 
     if [ -f "$menu_file" ]; then

@@ -11,12 +11,12 @@
 #   user  — 普通用户: 启动授权应用、查看个人应用列表、修改个人偏好
 #
 # 用户配置文件:
-#   /opt/workspace/etc/users.conf
+#   /opt/wave/etc/users.conf
 #   格式: username:hashed_password:role
 #
 # 使用方式:
-#   source /opt/workspace/lib/logger.sh
-#   source /opt/workspace/lib/permission.sh
+#   source /opt/wave/lib/logger.sh
+#   source /opt/wave/lib/permission.sh
 #   perm_init                              # 初始化用户配置
 #   perm_get_current_role                  # 获取当前用户角色
 #   perm_require_admin                     # 要求管理员权限
@@ -37,7 +37,7 @@ _PERMISSION_SH_LOADED=1
 # ============================================================================
 
 # 用户配置文件路径
-_PERM_CONF_DIR="/opt/workspace/etc"
+_PERM_CONF_DIR="/opt/wave/etc"
 _PERM_USERS_FILE="${_PERM_CONF_DIR}/users.conf"
 
 # 有效角色列表
@@ -211,7 +211,7 @@ perm_init() {
     # 写入 users.conf
     # 格式: username:hashed_password:role
     cat > "$_PERM_USERS_FILE" <<CONFHEAD
-# Workspace 用户配置文件
+# Wave 用户配置文件
 # 格式: username:hashed_password:role
 # 角色: admin (运维管理员) / user (普通用户)
 # 首次安装自动生成，请及时修改默认密码

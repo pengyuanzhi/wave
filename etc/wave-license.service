@@ -1,11 +1,11 @@
 [Unit]
-Description=Workspace License Service
+Description=Wave License Service
 Documentation=man:systemd(1)
 After=network.target libvirtd.service
 
 [Service]
 Type=simple
-ExecStart=/opt/workspace/workspace-license.sh
+ExecStart=/opt/wave/wave-license.sh
 Restart=always
 RestartSec=10
 StandardOutput=journal
@@ -14,7 +14,7 @@ StandardError=journal
 # 安全加固
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/opt/workspace/.license /opt/workspace/logs /var/run
+ReadWritePaths=/opt/wave/.license /opt/wave/logs /var/run
 NoNewPrivileges=no
 PrivateTmp=yes
 

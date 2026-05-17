@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <domain type="kvm">
-  <name>WorkspaceVM</name>
+  <name>WaveVM</name>
   <uuid>d4289710-2454-42cd-9b56-9f6547ce1b91</uuid>
   <memory unit="KiB">7340032</memory>
   <currentMemory unit="KiB">7340032</currentMemory>
