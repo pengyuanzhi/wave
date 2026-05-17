@@ -92,6 +92,12 @@ _hw_is_root() {
 _hw_detect_generation() {
     local model="$1"
 
+    # 新命名格式: C86-3G / C86-4G / C86-5G（数字即代数）
+    if echo "$model" | grep -qE 'C86-[0-9]G'; then
+        echo "$model" | sed -n 's/.*C86-\([0-9]\)G.*/\1/p'
+        return
+    fi
+
     # 第五代: C86 5000/7000 系列
     if echo "$model" | grep -qE 'C86 [57][0-9]{3}'; then
         echo "5"
@@ -122,21 +128,41 @@ _hw_detect_generation() {
 # ============================================================================
 # HW-001: CPU 自动检测
 # ============================================================================
-# 检测海光 CPU 型号、核心数、频率、代数、虚拟化状态
+# 检测海光 CPU 型号、核心数、频率、代数、虚拟化状态、线程数、缓存
 # 结果写入全局变量:
 #   HW_CPU_MODEL      — CPU 型号名称
 #   HW_CPU_CORES      — CPU 物理核心数
+#   HW_CPU_THREADS    — CPU 逻辑线程数
+#   HW_THREADS_PER_CORE — 每核心线程数
+#   HW_SOCKETS        — CPU 插槽数
 #   HW_CPU_FREQ       — CPU 当前频率 (MHz)
+#   HW_CPU_FREQ_MAX   — CPU 最大频率 (MHz)
+#   HW_CPU_FREQ_MIN   — CPU 最小频率 (MHz)
+#   HW_L1D_CACHE      — L1 数据缓存
+#   HW_L1I_CACHE      — L1 指令缓存
+#   HW_L2_CACHE       — L2 缓存
+#   HW_L3_CACHE       — L3 缓存
 #   HW_CPU_GEN        — 海光代数 (3/4/5/unknown)
 #   HW_VIRT_ENABLED   — 虚拟化是否启用 (yes/no)
+#   HW_TOTAL_MEM_GB   — 总内存 (GB)
 # 返回: 0=成功, 1=检测失败
 hw_detect_cpu() {
     # 重置输出变量
     HW_CPU_MODEL=""
     HW_CPU_CORES=""
+    HW_CPU_THREADS=""
+    HW_THREADS_PER_CORE=""
+    HW_SOCKETS=""
     HW_CPU_FREQ=""
+    HW_CPU_FREQ_MAX=""
+    HW_CPU_FREQ_MIN=""
+    HW_L1D_CACHE=""
+    HW_L1I_CACHE=""
+    HW_L2_CACHE=""
+    HW_L3_CACHE=""
     HW_CPU_GEN=""
     HW_VIRT_ENABLED=""
+    HW_TOTAL_MEM_GB=""
 
     # 检查 lscpu 是否可用
     if ! command -v lscpu &>/dev/null; then
@@ -144,8 +170,9 @@ hw_detect_cpu() {
         return 1
     fi
 
+    # 强制使用英文 locale，确保字段名称可预测
     local lscpu_output
-    lscpu_output="$(lscpu 2>/dev/null)"
+    lscpu_output="$(LANG=C LC_ALL=C lscpu 2>/dev/null)"
     if [[ -z "$lscpu_output" ]]; then
         _hw_print_error "lscpu 执行失败，无法获取 CPU 信息"
         return 1
@@ -158,24 +185,56 @@ hw_detect_cpu() {
         return 1
     fi
 
+    # CPU 插槽数
+    HW_SOCKETS="$(echo "$lscpu_output" | grep -m1 'Socket(s):' | sed 's/Socket(s):\s*//')"
+    [[ -z "$HW_SOCKETS" ]] && HW_SOCKETS="1"
+
+    # 每核心线程数
+    HW_THREADS_PER_CORE="$(echo "$lscpu_output" | grep -m1 'Thread(s) per core:' | sed 's/Thread(s) per core:\s*//')"
+    [[ -z "$HW_THREADS_PER_CORE" ]] && HW_THREADS_PER_CORE="1"
+
     # CPU 物理核心数 (Core(s) per socket * Socket(s))
-    local cores_per_socket sockets
+    local cores_per_socket
     cores_per_socket="$(echo "$lscpu_output" | grep -m1 'Core(s) per socket:' | sed 's/Core(s) per socket:\s*//')"
-    sockets="$(echo "$lscpu_output" | grep -m1 'Socket(s):' | sed 's/Socket(s):\s*//')"
-    if [[ -n "$cores_per_socket" && -n "$sockets" ]]; then
-        HW_CPU_CORES=$((cores_per_socket * sockets))
+    if [[ -n "$cores_per_socket" && -n "$HW_SOCKETS" ]]; then
+        HW_CPU_CORES=$((cores_per_socket * HW_SOCKETS))
     else
-        # 回退: 使用总 CPU 数
-        HW_CPU_CORES="$(echo "$lscpu_output" | grep -m1 '^CPU(s):' | sed 's/CPU(s):\s*//')"
+        # 回退: 总线程数 / 每核线程数
+        local total_cpus
+        total_cpus="$(echo "$lscpu_output" | grep -m1 '^CPU(s):' | sed 's/CPU(s):\s*//')"
+        HW_CPU_CORES=$((total_cpus / HW_THREADS_PER_CORE))
     fi
 
-    # CPU 频率 (从 /proc/cpuinfo 获取当前频率)
-    if [[ -f /proc/cpuinfo ]]; then
+    # CPU 逻辑线程数
+    HW_CPU_THREADS="$(echo "$lscpu_output" | grep -m1 '^CPU(s):' | sed 's/CPU(s):\s*//')"
+    [[ -z "$HW_CPU_THREADS" ]] && HW_CPU_THREADS="$HW_CPU_CORES"
+
+    # CPU 标称频率 (BIOS 报告的最大频率)
+    HW_CPU_FREQ="$(echo "$lscpu_output" | grep -m1 'CPU max MHz:' | sed 's/CPU max MHz:\s*//')"
+    # 回退: 从型号名称中提取频率（如含 3.5GHz 等字样）
+    if [[ -z "$HW_CPU_FREQ" ]]; then
+        local freq_from_model
+        freq_from_model="$(echo "$HW_CPU_MODEL" | grep -oE '[0-9]+\.[0-9]+GHz' | head -1 | sed 's/GHz//')"
+        if [[ -n "$freq_from_model" ]]; then
+            HW_CPU_FREQ="$(awk "BEGIN {printf \"%.0f\", $freq_from_model * 1000}")"
+        fi
+    fi
+    # 最终回退: 从 /proc/cpuinfo 获取当前频率
+    if [[ -z "$HW_CPU_FREQ" ]] && [[ -f /proc/cpuinfo ]]; then
         HW_CPU_FREQ="$(grep -m1 'cpu MHz' /proc/cpuinfo | sed 's/cpu MHz\s*:\s*//')"
     fi
-    # 如果 /proc/cpuinfo 不可用，尝试从 lscpu 获取
-    if [[ -z "$HW_CPU_FREQ" ]]; then
-        HW_CPU_FREQ="$(echo "$lscpu_output" | grep -m1 'CPU MHz:' | sed 's/CPU MHz:\s*//')"
+
+    # 缓存信息
+    HW_L1D_CACHE="$(echo "$lscpu_output" | grep -m1 'L1d cache:' | sed 's/L1d cache:\s*//')"
+    HW_L1I_CACHE="$(echo "$lscpu_output" | grep -m1 'L1i cache:' | sed 's/L1i cache:\s*//')"
+    HW_L2_CACHE="$(echo "$lscpu_output" | grep -m1 'L2 cache:' | sed 's/L2 cache:\s*//')"
+    HW_L3_CACHE="$(echo "$lscpu_output" | grep -m1 'L3 cache:' | sed 's/L3 cache:\s*//')"
+
+    # 内存总量
+    if command -v free &>/dev/null; then
+        local mem_kb
+        mem_kb="$(free -k 2>/dev/null | grep '^Mem:' | awk '{print $2}')"
+        HW_TOTAL_MEM_GB="$(awk "BEGIN {printf \"%.0f\", $mem_kb / 1024 / 1024}")"
     fi
 
     # 海光 CPU 代数
@@ -486,10 +545,19 @@ hw_print_info() {
     # CPU 信息
     hw_detect_cpu
     echo "CPU 型号:       ${HW_CPU_MODEL:-未知}"
-    echo "CPU 物理核心:   ${HW_CPU_CORES:-未知}"
-    echo "CPU 频率:       ${HW_CPU_FREQ:-未知} MHz"
+    echo "CPU 插槽:       ${HW_SOCKETS:-未知}"
+    echo "每核线程数:     ${HW_THREADS_PER_CORE:-未知}"
+    echo "物理核心数:     ${HW_CPU_CORES:-未知}"
+    echo "逻辑线程数:     ${HW_CPU_THREADS:-未知}"
+    echo "CPU 频率:       ${HW_CPU_FREQ:-未知} MHz (最大 ${HW_CPU_FREQ_MAX:-未知} / 最小 ${HW_CPU_FREQ_MIN:-未知})"
+    echo "L1d 缓存:       ${HW_L1D_CACHE:-未知}"
+    echo "L1i 缓存:       ${HW_L1I_CACHE:-未知}"
+    echo "L2 缓存:        ${HW_L2_CACHE:-未知}"
+    echo "L3 缓存:        ${HW_L3_CACHE:-未知}"
     echo "海光代数:       ${HW_CPU_GEN:-未知}"
     echo "虚拟化(AMD-V):  ${HW_VIRT_ENABLED:-未知}"
+    echo ""
+    echo "内存总量:       ${HW_TOTAL_MEM_GB:-未知} GB"
     echo ""
 
     # 虚拟化检查
