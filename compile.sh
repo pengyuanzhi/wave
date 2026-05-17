@@ -44,13 +44,13 @@ if [ ! -d "$SOURCE_DIR" ]; then
 fi
 
 # 步骤 1: 创建构建目录
-echo -e "${BLUE}[1/5] 创建构建目录...${NC}"
+echo -e "${BLUE}[1/6] 创建构建目录...${NC}"
 mkdir -p "$BUILD_DIR"
 echo -e "${GREEN}✓ 构建目录已创建${NC}"
 echo ""
 
 # 步骤 2: 检查编译工具
-echo -e "${BLUE}[2/5] 检查编译工具...${NC}"
+echo -e "${BLUE}[2/6] 检查编译工具...${NC}"
 
 # 检查 Python
 if command -v python3 >/dev/null 2>&1; then
@@ -82,8 +82,235 @@ fi
 
 echo ""
 
+# ============================================================================
+# 内联共享库函数
+# 将 lib/*.sh 的内容直接嵌入到主脚本中，替换 source 语句，
+# 从而在编译后不再需要 lib/ 目录，保护源码不被泄露。
+# ============================================================================
+
+# 全局数组：记录已内联的库名，防止重复内联
+declare -A _INLINED_LIBS=()
+
+# 内联单个库文件内容
+# 参数: $1 = 库名 (如 hardware.sh)
+# 输出: 库文件内容（带标记），或空（如果已内联）
+_inline_single_lib() {
+    local lib_name="$1"
+    local lib_path="${SOURCE_DIR}/lib/${lib_name}"
+
+    # 检查是否已内联（防止重复）
+    if [[ -n "${_INLINED_LIBS[$lib_name]:-}" ]]; then
+        return 0
+    fi
+    _INLINED_LIBS[$lib_name]=1
+
+    if [[ ! -f "$lib_path" ]]; then
+        echo "# >>> INLINE: lib/${lib_name} — 文件未找到，跳过 >>>" >&2
+        return 1
+    fi
+
+    echo "# >>> INLINE: lib/${lib_name} >>>"
+    # 去掉 shebang 行，保留其余内容
+    sed '1{/^#!/d}' "$lib_path"
+    echo "# <<< INLINE: lib/${lib_name} <<<"
+}
+
+# 处理单个脚本：解析 source 语句并内联 lib 内容
+# 参数: $1 = 源脚本路径, $2 = 目标暂存路径
+_inline_script_libs() {
+    local src="$1"
+    local dst="$2"
+    local script_name
+    script_name="$(basename "$src")"
+
+    # 重置已内联记录（每个脚本独立跟踪）
+    _INLINED_LIBS=()
+
+    # 已知的库名列表（用于匹配 source "$LIB_DIR/xxx.sh" 等模式）
+    local known_libs=(hardware.sh license.sh logger.sh network.sh permission.sh)
+
+    # 第一步：用 awk 删除包裹 source lib/xxx.sh 的 if/fi 结构
+    # 匹配模式:
+    #   if [[ -f "...lib/xxx.sh" ]]; then   →  删除此行
+    #   if [ -f "$LIB_DIR/xxx.sh" ]; then    →  删除此行
+    #       source "...lib/xxx.sh"           →  保留（后面处理）
+    #   fi                                    →  删除此行（与 if 配对）
+
+    local tmp1 tmp2
+    tmp1="$(mktemp)"
+    tmp2="$(mktemp)"
+
+    cp "$src" "$tmp1"
+
+    # 构建 if 行匹配模式：
+    #   lib/xxx.sh, $LIB_DIR/xxx.sh, $xxx_DIR/xxx.sh
+    local lib_pattern=""
+    for lib in "${known_libs[@]}"; do
+        if [[ -n "$lib_pattern" ]]; then
+            lib_pattern="$lib_pattern|"
+        fi
+        # 匹配: lib/xxx.sh 或 $变量/xxx.sh 或 $变量结尾xxx.sh
+        lib_pattern="${lib_pattern}lib/${lib}|\\\$[A-Za-z_]*DIR/${lib}|\\\$[A-Za-z_]*DIR}${lib}|\\\$[A-Za-z_]*DIR"
+    done
+
+    # 删除 if [... -f/-e ... ]; then 行（匹配 lib/xxx.sh 或 $DIR/xxx.sh）和对应 fi
+    awk -v pat="$lib_pattern" -v libnames="$(echo "${known_libs[*]}")" '
+    BEGIN {
+        skip_fi = 0
+        split(libnames, libs, " ")
+    }
+    /^[[:space:]]*if[[:space:]]+/ {
+        if ($0 ~ /-f/ || $0 ~ /-e/) {
+            # 匹配 lib/xxx.sh 模式
+            if ($0 ~ pat) {
+                skip_fi = 1
+                next
+            }
+            # 匹配 $DIR/xxx.sh 模式（检查 if 行是否包含已知库名）
+            for (i in libs) {
+                if ($0 ~ libs[i]) {
+                    # 确认包含 DIR 变量引用
+                    if ($0 ~ /\$[A-Za-z_]*DIR/) {
+                        skip_fi = 1
+                        next
+                    }
+                }
+            }
+        }
+    }
+    /^[[:space:]]*fi[[:space:]]*$/ {
+        if (skip_fi > 0) {
+            skip_fi = 0
+            next
+        }
+    }
+    { print }
+    ' "$tmp1" > "$tmp2"
+
+    # 第二步：逐行处理，将 source 语句替换为内联内容
+    local inlined_content
+    inlined_content=""
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        local replaced=false
+        local lib_name=""
+
+        # 模式 1: 行中包含 lib/xxx.sh (如 source "${SCRIPT_DIR_PATH}/lib/hardware.sh")
+        if [[ "$line" =~ lib/([a-zA-Z0-9_-]+\.sh) ]]; then
+            lib_name="${BASH_REMATCH[1]}"
+        # 模式 2: source "$LIB_DIR/xxx.sh" 或 source "$xxx_DIR/xxx.sh"
+        # 匹配已知库名在 source 命令参数中
+        else
+            local trimmed_line
+            trimmed_line="$(echo "$line" | sed 's/^[[:space:]]*//')"
+            if echo "$trimmed_line" | grep -qE '^(source|\.)\s'; then
+                for lib in "${known_libs[@]}"; do
+                    if echo "$line" | grep -qE "\$$[A-Z_]*DIR[/\"]+${lib}"; then
+                        lib_name="$lib"
+                        break
+                    fi
+                    # 也匹配 $LIB_DIR/xxx.sh 模式
+                    if echo "$line" | grep -qE "\"\\\$[A-Z_]*DIR/${lib}\""; then
+                        lib_name="$lib"
+                        break
+                    fi
+                done
+            fi
+        fi
+
+        if [[ -n "$lib_name" ]]; then
+            # 确认这是 source 或 . 命令（非注释）
+            local trimmed
+            trimmed="$(echo "$line" | sed 's/^[[:space:]]*//')"
+
+            # 跳过纯注释行（以 # 开头但不是 #!）
+            if [[ "$trimmed" =~ ^#[^!] ]]; then
+                : # 注释，不处理
+            elif echo "$trimmed" | grep -qE '^(source|\.)\s'; then
+                local lib_content
+                lib_content="$(_inline_single_lib "$lib_name")"
+                if [[ -n "$lib_content" ]]; then
+                    inlined_content+="${lib_content}"$'\n'
+                fi
+                replaced=true
+            elif echo "$line" | grep -qE '(source|\.)\s'; then
+                local lib_content
+                lib_content="$(_inline_single_lib "$lib_name")"
+                if [[ -n "$lib_content" ]]; then
+                    inlined_content+="${lib_content}"$'\n'
+                fi
+                replaced=true
+            fi
+        fi
+
+        if [[ "$replaced" == "false" ]]; then
+            inlined_content+="${line}"$'\n'
+        fi
+    done < "$tmp2"
+
+    # 写入目标文件
+    printf '%s' "$inlined_content" > "$dst"
+    chmod +x "$dst"
+
+    # 清理临时文件
+    rm -f "$tmp1" "$tmp2"
+}
+
+# 主内联函数：为所有 Bash 脚本创建内联了 lib 的暂存副本
+# 返回: 暂存目录路径写入 $STAGE_DIR
+create_staged_scripts() {
+    STAGE_DIR="$(mktemp -d "${BUILD_DIR}/.inline_stage.XXXXXX")"
+
+    echo -e "${BLUE}  创建内联暂存目录: ${STAGE_DIR}${NC}"
+
+    local main_scripts=(
+        "workspace-launcher.sh"
+        "workspace-app.sh"
+        "workspace-connect.sh"
+        "workspace-license.sh"
+        "workspace-installer.sh"
+    )
+
+    local count=0
+    for script_name in "${main_scripts[@]}"; do
+        local src="${SOURCE_DIR}/${script_name}"
+        if [[ -f "$src" ]]; then
+            local dst="${STAGE_DIR}/${script_name}"
+            echo -e "  ${YELLOW}内联库: ${script_name}${NC}"
+
+            # 查找该脚本引用了哪些 lib
+            local libs_found
+            libs_found=$(grep -oE 'lib/[a-zA-Z0-9_-]+\.sh' "$src" 2>/dev/null | sort -u | sed 's|lib/||')
+            if [[ -n "$libs_found" ]]; then
+                echo "    引用: $(echo "$libs_found" | tr '\n' ' ')"
+            else
+                echo "    无 lib 引用（纯脚本）"
+            fi
+
+            _inline_script_libs "$src" "$dst"
+            count=$((count + 1))
+        fi
+    done
+
+    echo -e "  ${GREEN}✓ 已处理 ${count} 个脚本${NC}"
+
+    # 复制其余需要编译的 .sh 脚本（如果有）
+    for script in "${SOURCE_DIR}"/*.sh; do
+        local sname
+        sname="$(basename "$script")"
+        # 跳过编译/打包/测试脚本，以及已内联的主脚本
+        case "$sname" in
+            compile.sh|package-rpm.sh|test-rpm-build.sh|verify-fix.sh) continue ;;
+        esac
+        if [[ ! -f "${STAGE_DIR}/${sname}" ]]; then
+            cp "$script" "${STAGE_DIR}/${sname}"
+            chmod +x "${STAGE_DIR}/${sname}"
+        fi
+    done
+}
+
 # 步骤 3: 编译 Python 脚本
-echo -e "${BLUE}[3/5] 编译 Python 脚本...${NC}"
+echo -e "${BLUE}[3/6] 编译 Python 脚本...${NC}"
 PYTHON_SCRIPTS=($(find "$SOURCE_DIR" -maxdepth 1 -type f -name "*.py" | sort))
 
 if [ ${#PYTHON_SCRIPTS[@]} -eq 0 ]; then
@@ -142,9 +369,36 @@ else
     done
 fi
 
-# 步骤 4: 编译 Bash 脚本
-echo -e "${BLUE}[4/5] 编译 Bash 脚本...${NC}"
-BASH_SCRIPTS=($(find "$SOURCE_DIR" -maxdepth 1 -type f -name "*.sh" | sort))
+# 步骤 4: 内联共享库到主脚本
+# 将 lib/*.sh 的内容直接嵌入各主脚本，替换 source 语句，
+# 编译后的二进制将不再依赖 lib/ 目录，防止源码泄露。
+echo -e "${BLUE}[4/6] 内联共享库到主脚本...${NC}"
+
+# 检查 lib/ 目录是否存在
+if [ -d "${SOURCE_DIR}/lib" ]; then
+    echo "找到共享库目录: lib/"
+    ls "${SOURCE_DIR}/lib"/*.sh 2>/dev/null | while read lib; do
+        echo "  - $(basename "$lib")"
+    done
+    echo ""
+
+    # 创建内联暂存脚本
+    create_staged_scripts
+
+    echo -e "${GREEN}✓ 共享库内联完成${NC}"
+    echo ""
+else
+    echo -e "${YELLOW}未找到 lib/ 目录，跳过内联步骤${NC}"
+    # 无 lib 目录时，暂存目录直接指向源目录
+    STAGE_DIR="$SOURCE_DIR"
+    echo ""
+fi
+
+# 步骤 5: 编译 Bash 脚本（从暂存目录）
+echo -e "${BLUE}[5/6] 编译 Bash 脚本...${NC}"
+
+# 从暂存目录查找脚本（已内联 lib 的版本）
+BASH_SCRIPTS=($(find "$STAGE_DIR" -maxdepth 1 -type f -name "*.sh" | sort))
 
 # 过滤
 FILTERED_SCRIPTS=()
@@ -167,19 +421,19 @@ else
     for script in "${FILTERED_SCRIPTS[@]}"; do
         script_name=$(basename "$script")
         script_basename="${script_name%.sh}"
-        
+
         echo "编译: $script_name"
-        
+
         if [ "$SHC_AVAILABLE" = true ]; then
-            echo "  使用 shc 编译..."
-            cd "$SOURCE_DIR"
-            
+            echo "  使用 shc 编译（内联版本）..."
+            cd "$STAGE_DIR"
+
             # 清理
             rm -f "${script_basename}" 2>/dev/null || true
             rm -f "${script_name}.x" 2>/dev/null || true
             rm -f "${script_name}.x.c" 2>/dev/null || true
-            
-            # 编译
+
+            # 编译（从暂存目录的内联脚本）
             if shc -r -f "$script" 2>/dev/null; then
                 if [ -f "${script_name}.x" ]; then
                     cp "${script_name}.x" "${BUILD_DIR}/${script_basename}"
@@ -193,22 +447,29 @@ else
                     chmod 500 "${BUILD_DIR}/${script_name}"
                 fi
             else
-                echo -e "  ${YELLOW}⚠ shc 编译失败，使用源码${NC}"
+                echo -e "  ${YELLOW}⚠ shc 编译失败，使用内联源码${NC}"
                 cp "$script" "${BUILD_DIR}/"
                 chmod 500 "${BUILD_DIR}/${script_name}"
             fi
         else
-            echo -e "  ${YELLOW}⚠ shc 未安装，使用源码${NC}"
+            echo -e "  ${YELLOW}⚠ shc 未安装，使用内联源码${NC}"
             cp "$script" "${BUILD_DIR}/"
             chmod 500 "${BUILD_DIR}/${script_name}"
         fi
-        
+
         echo ""
     done
 fi
 
-# 步骤 5: 复制其他文件
-echo -e "${BLUE}[5/5] 复制其他必要文件...${NC}"
+# 清理暂存目录
+if [ -n "${STAGE_DIR:-}" ] && [ "$STAGE_DIR" != "$SOURCE_DIR" ] && [ -d "$STAGE_DIR" ]; then
+    rm -rf "$STAGE_DIR"
+    echo -e "${GREEN}✓ 已清理内联暂存目录${NC}"
+    echo ""
+fi
+
+# 步骤 6: 复制其他文件
+echo -e "${BLUE}[6/6] 复制其他必要文件...${NC}"
 
 if [ -f "${SOURCE_DIR}/workspace.conf" ]; then
     cp "${SOURCE_DIR}/workspace.conf" "${BUILD_DIR}/"
@@ -225,11 +486,10 @@ if [ -d "${SOURCE_DIR}/bin" ]; then
     echo -e "${GREEN}✓ 已复制: bin/ 目录${NC}"
 fi
 
-# 复制 lib/ 共享库目录 (hardware.sh, logger.sh, network.sh, license.sh, permission.sh)
-if [ -d "${SOURCE_DIR}/lib" ]; then
-    cp -r "${SOURCE_DIR}/lib" "${BUILD_DIR}/"
-    echo -e "${GREEN}✓ 已复制: lib/ 目录 ($(ls "${SOURCE_DIR}/lib"/*.sh 2>/dev/null | wc -l) 个共享库)${NC}"
-fi
+# 注意: lib/ 目录不再复制到构建输出
+# 共享库已在步骤 4 中内联到各主脚本，编译后的二进制是自包含的
+# 这防止了 License HMAC 密钥和反盗版逻辑等敏感源码被暴露
+echo -e "${GREEN}✓ lib/ 已内联，不输出到构建目录（源码保护）${NC}"
 
 # 复制 etc/ 配置文件目录 (hygon-cpu-list.conf, workspace-license.service)
 if [ -d "${SOURCE_DIR}/etc" ]; then
@@ -237,19 +497,8 @@ if [ -d "${SOURCE_DIR}/etc" ]; then
     echo -e "${GREEN}✓ 已复制: etc/ 目录 ($(ls "${SOURCE_DIR}/etc" 2>/dev/null | wc -l) 个配置文件)${NC}"
 fi
 
-# 复制 workspace-license.sh 授权守护进程
-if [ -f "${SOURCE_DIR}/workspace-license.sh" ]; then
-    cp "${SOURCE_DIR}/workspace-license.sh" "${BUILD_DIR}/"
-    chmod +x "${BUILD_DIR}/workspace-license.sh"
-    echo -e "${GREEN}✓ 已复制: workspace-license.sh${NC}"
-fi
-
-# 复制 workspace-installer.sh 图形化安装向导
-if [ -f "${SOURCE_DIR}/workspace-installer.sh" ]; then
-    cp "${SOURCE_DIR}/workspace-installer.sh" "${BUILD_DIR}/"
-    chmod +x "${BUILD_DIR}/workspace-installer.sh"
-    echo -e "${GREEN}✓ 已复制: workspace-installer.sh${NC}"
-fi
+# 注意: workspace-license.sh 和 workspace-installer.sh 不再单独复制
+# 它们已通过步骤 5 的 shc 编译为二进制文件，无需再复制源码
 
 echo ""
 
