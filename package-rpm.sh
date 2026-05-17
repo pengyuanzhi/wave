@@ -31,6 +31,17 @@ RELEASE="${WORKSPACE_RELEASE:-1}"
 # 安装路径（可通过环境变量覆盖）
 WORKSPACE_INSTALL_DIR="${WORKSPACE_INSTALL_DIR:-/opt/workspace}"
 
+# 编译后的二进制文件列表（无扩展名）
+COMPILED_BINARIES=(
+    "workspace-launcher"
+    "workspace-app"
+    "workspace-connect"
+    "workspace-license"
+    "workspace-installer"
+    "workspace-config"
+    "workspace-console"
+)
+
 echo -e "${BLUE}=========================================${NC}"
 echo -e "${BLUE}RPM 打包脚本${NC}"
 echo -e "${BLUE}=========================================${NC}"
@@ -52,7 +63,7 @@ fi
 echo ""
 
 # 检查是否已编译
-if [ ! -d "$BUILD_DIR" ] || [ -z "$(find "$BUILD_DIR" -type f -executable 2>/dev/null | head -1)" ]; then
+if [ ! -d "$BUILD_DIR" ] || [ -z "$(find "$BUILD_DIR" -maxdepth 1 -type f -executable 2>/dev/null | head -1)" ]; then
     echo -e "${YELLOW}⚠ 未找到编译的二进制文件${NC}"
     echo -e "${YELLOW}先运行 ./compile.sh 进行编译${NC}"
     read -p "是否现在运行编译? \(y/N\): " compile_now
@@ -125,21 +136,24 @@ mkdir -p "$TEMP_DIR"
 # 创建目录结构
 mkdir -p "$TEMP_DIR/bin"
 mkdir -p "$TEMP_DIR/apps"
-mkdir -p "$TEMP_DIR/lib"
 mkdir -p "$TEMP_DIR/etc"
 
-# 复制构建的二进制文件到 bin 目录
-if [ -d "${BUILD_DIR}/bin" ]; then
-    cp -r "${BUILD_DIR}/bin"/* "$TEMP_DIR/bin/" 2>/dev/null || true
-    echo -e "  ${GREEN}✓ 已复制: bin/ 中的文件${NC}"
-else
-    # 如果没有 bin 目录，则将可执行文件复制到 bin/
-    find "$BUILD_DIR" -maxdepth 1 -type f -executable -not -name "*.sh" -exec cp {} "$TEMP_DIR/bin/" \;
-    EXE_COUNT=$(find "$TEMP_DIR/bin" -type f | wc -l)
-    if [ "$EXE_COUNT" -gt 0 ]; then
-        echo -e "  ${GREEN}✓ 已复制 $EXE_COUNT 个可执行文件到 bin/${NC}"
+# 复制编译后的二进制文件到 bin 目录
+BIN_COUNT=0
+for binary in "${COMPILED_BINARIES[@]}"; do
+    if [ -f "${BUILD_DIR}/${binary}" ]; then
+        cp "${BUILD_DIR}/${binary}" "$TEMP_DIR/bin/"
+        BIN_COUNT=$((BIN_COUNT + 1))
+        echo -e "  ${GREEN}✓ 已复制: ${binary}${NC}"
     fi
+done
+
+if [ "$BIN_COUNT" -eq 0 ]; then
+    echo -e "${RED}✗ 未找到任何编译后的二进制文件${NC}"
+    echo -e "${RED}✗ 请先运行 compile.sh 进行编译${NC}"
+    exit 1
 fi
+echo -e "  ${GREEN}共复制 ${BIN_COUNT} 个二进制文件到 bin/${NC}"
 
 # 复制 apps 目录
 if [ -d "${BUILD_DIR}/apps" ]; then
@@ -151,15 +165,6 @@ elif [ -d "${SOURCE_DIR}/apps" ]; then
     echo -e "  ${GREEN}✓ 已复制: apps/ 中的文件（从源代码）${NC}"
 fi
 
-# 复制 lib/ 共享库目录
-if [ -d "${BUILD_DIR}/lib" ]; then
-    cp -r "${BUILD_DIR}/lib"/* "$TEMP_DIR/lib/" 2>/dev/null || true
-    echo -e "  ${GREEN}✓ 已复制: lib/ 共享库${NC}"
-elif [ -d "${SOURCE_DIR}/lib" ]; then
-    cp -r "${SOURCE_DIR}/lib"/* "$TEMP_DIR/lib/" 2>/dev/null || true
-    echo -e "  ${GREEN}✓ 已复制: lib/ 共享库（从源代码）${NC}"
-fi
-
 # 复制 etc/ 配置文件目录
 if [ -d "${BUILD_DIR}/etc" ]; then
     cp -r "${BUILD_DIR}/etc"/* "$TEMP_DIR/etc/" 2>/dev/null || true
@@ -168,18 +173,6 @@ elif [ -d "${SOURCE_DIR}/etc" ]; then
     cp -r "${SOURCE_DIR}/etc"/* "$TEMP_DIR/etc/" 2>/dev/null || true
     echo -e "  ${GREEN}✓ 已复制: etc/ 配置文件（从源代码）${NC}"
 fi
-
-# 复制主脚本文件
-for script in workspace-launcher.sh workspace-connect.sh workspace-app.sh \
-              workspace-license.sh workspace-installer.sh workspace-config.py; do
-    if [ -f "${BUILD_DIR}/$script" ]; then
-        cp "${BUILD_DIR}/$script" "$TEMP_DIR/"
-        echo -e "  ${GREEN}✓ 已复制: ${script}${NC}"
-    elif [ -f "${SOURCE_DIR}/$script" ]; then
-        cp "${SOURCE_DIR}/$script" "$TEMP_DIR/"
-        echo -e "  ${GREEN}✓ 已复制: ${script}（从源代码）${NC}"
-    fi
-done
 
 # 复制配置文件
 if [ -f "${BUILD_DIR}/workspace.conf" ]; then

@@ -1,7 +1,6 @@
 %{!?install_dir: %global install_dir /opt/workspace}
 %{!?bin_dir: %global bin_dir %{install_dir}/bin}
 %{!?apps_dir: %global apps_dir %{install_dir}/apps}
-%{!?lib_dir: %global lib_dir %{install_dir}/lib}
 %{!?etc_dir: %global etc_dir %{install_dir}/etc}
 
 # 禁用调试包和调试信息
@@ -67,24 +66,22 @@ rm -rf %{buildroot}
 # 创建目标目录
 mkdir -p %{buildroot}%{bin_dir}
 mkdir -p %{buildroot}%{apps_dir}
-mkdir -p %{buildroot}%{lib_dir}
 mkdir -p %{buildroot}%{etc_dir}
 mkdir -p %{buildroot}%{_bindir}
 mkdir -p %{buildroot}%{_unitdir}
 
-# 复制二进制文件到 bin 目录
-if [ -d "bin" ]; then
-    find bin -type f -executable -exec cp -p {} %{buildroot}%{bin_dir}/ \;
-fi
+# 复制编译后的二进制文件到 bin 目录
+for binary in workspace-launcher workspace-app workspace-connect \
+              workspace-license workspace-installer \
+              workspace-config workspace-console; do
+    if [ -f "$binary" ]; then
+        install -m 755 "$binary" %{buildroot}%{bin_dir}/
+    fi
+done
 
 # 复制 apps 目录（如果存在且非空）
 if [ -d "apps" ] && [ "$(ls -A apps 2>/dev/null)" ]; then
     cp -r apps/* %{buildroot}%{apps_dir}/ 2>/dev/null || true
-fi
-
-# 复制 lib 共享库
-if [ -d "lib" ]; then
-    cp -r lib/*.sh %{buildroot}%{lib_dir}/
 fi
 
 # 复制 etc 配置文件
@@ -97,49 +94,23 @@ if [ -f "workspace.conf" ]; then
     install -m 644 workspace.conf %{buildroot}%{install_dir}/
 fi
 
-# 复制主脚本到安装根目录
-for script in workspace-launcher.sh workspace-connect.sh workspace-app.sh \
-              workspace-license.sh workspace-installer.sh; do
-    if [ -f "$script" ]; then
-        install -m 755 "$script" %{buildroot}%{install_dir}/
-    fi
-done
-
-# 复制 Python 配置工具
-if [ -f "workspace-config.py" ]; then
-    install -m 755 workspace-config.py %{buildroot}%{install_dir}/
-fi
-
 # 安装 systemd 服务文件 (从 etc 目录)
 if [ -f "%{buildroot}%{etc_dir}/workspace-license.service" ]; then
     cp %{buildroot}%{etc_dir}/workspace-license.service \
        %{buildroot}%{_unitdir}/workspace-license.service
 fi
 
-# 创建到 /usr/local/bin 的符号链接（如果存在二进制文件）
-if [ -d "%{buildroot}%{bin_dir}" ]; then
-    for binary in %{buildroot}%{bin_dir}/*; do
-        if [ -f "$binary" ] && [ -x "$binary" ]; then
-            name=$(basename "$binary")
-            ln -sf ../../../opt/workspace/bin/$name %{buildroot}%{_bindir}/$name
-        fi
-    done
-fi
-
-# 创建主脚本符号链接
-for script in workspace-launcher workspace-connect workspace-app workspace-config; do
-    src="%{buildroot}%{install_dir}/${script}.sh"
-    if [ ! -f "$src" ]; then
-        src="%{buildroot}%{install_dir}/${script}.py"
-    fi
-    if [ -f "$src" ]; then
-        ln -sf %{install_dir}/${script}.* %{buildroot}%{_bindir}/${script} 2>/dev/null || true
+# 创建到 /usr/local/bin 的符号链接
+for binary in workspace-launcher workspace-app workspace-connect \
+              workspace-license workspace-installer \
+              workspace-config workspace-console; do
+    if [ -f "%{buildroot}%{bin_dir}/$binary" ]; then
+        ln -sf %{install_dir}/bin/$binary %{buildroot}%{_bindir}/$binary
     fi
 done
 
 # 设置权限
 find %{buildroot}%{bin_dir} -type f -exec chmod 755 {} \;
-find %{buildroot}%{lib_dir} -type f -exec chmod 755 {} \;
 if [ -d "%{buildroot}%{apps_dir}" ]; then
     find %{buildroot}%{apps_dir} -type f -exec chmod 644 {} \;
     find %{buildroot}%{apps_dir} -type d -exec chmod 755 {} \;
@@ -168,26 +139,8 @@ if [ -d "%{apps_dir}" ]; then
     find %{apps_dir} -type d -exec chmod 777 {} \;
 fi
 
-# 设置 lib 和 etc 目录权限
-if [ -d "%{lib_dir}" ]; then
-    chown -R root:root %{lib_dir}
-    find %{lib_dir} -type f -exec chmod 755 {} \;
-fi
-
 if [ -d "%{etc_dir}" ]; then
     chown -R root:root %{etc_dir}
-fi
-
-# 设置主脚本权限
-for script in workspace-launcher.sh workspace-connect.sh workspace-app.sh \
-              workspace-license.sh workspace-installer.sh; do
-    if [ -f "%{install_dir}/$script" ]; then
-        chmod 755 "%{install_dir}/$script"
-    fi
-done
-
-if [ -f "%{install_dir}/workspace-config.py" ]; then
-    chmod 755 "%{install_dir}/workspace-config.py"
 fi
 
 # 创建运行时目录
@@ -207,16 +160,16 @@ echo "符号链接: %{_bindir}"
 # DP-001: 运行图形化安装向导
 # 在有显示器的环境下自动启动 zenity 向导
 # 在无显示器环境 (如 SSH) 下使用 --text 模式
-if [ -f "%{install_dir}/workspace-installer.sh" ]; then
+if [ -f "%{bin_dir}/workspace-installer" ]; then
     if [ -n "${DISPLAY:-}" ] && command -v zenity &>/dev/null; then
-        nohup %{install_dir}/workspace-installer.sh >> %{install_dir}/logs/installer.log 2>&1 &
+        nohup %{bin_dir}/workspace-installer >> %{install_dir}/logs/installer.log 2>&1 &
     else
         echo ""
         echo "================================================"
         echo "  请运行安装向导完成初始配置:"
-        echo "  sudo %{install_dir}/workspace-installer.sh"
+        echo "  sudo workspace-installer"
         echo "  或 (文本模式):"
-        echo "  sudo %{install_dir}/workspace-installer.sh --text"
+        echo "  sudo workspace-installer --text"
         echo "================================================"
         echo ""
     fi
@@ -241,18 +194,10 @@ if [ "$1" = 0 ]; then
     update-desktop-database /usr/share/applications/ 2>/dev/null || true
 
     # 删除符号链接
-    if [ -d "%{bin_dir}" ]; then
-        for binary in %{bin_dir}/*; do
-            if [ -f "$binary" ] && [ -x "$binary" ]; then
-                name=$(basename "$binary")
-                rm -f "%{_bindir}/$name" 2>/dev/null || true
-            fi
-        done
-    fi
-
-    # 删除主脚本符号链接
-    for script in workspace-launcher workspace-connect workspace-app workspace-config; do
-        rm -f "%{_bindir}/${script}" 2>/dev/null || true
+    for binary in workspace-launcher workspace-app workspace-connect \
+                  workspace-license workspace-installer \
+                  workspace-config workspace-console; do
+        rm -f "%{_bindir}/$binary" 2>/dev/null || true
     done
 fi
 
@@ -273,16 +218,8 @@ fi
 %dir %{bin_dir}
 %{bin_dir}/*
 %dir %{apps_dir}
-%dir %{lib_dir}
-%{lib_dir}/*.sh
 %dir %{etc_dir}
 %{etc_dir}/*
-%{install_dir}/workspace-launcher.sh
-%{install_dir}/workspace-connect.sh
-%{install_dir}/workspace-app.sh
-%{install_dir}/workspace-license.sh
-%{install_dir}/workspace-installer.sh
-%{install_dir}/workspace-config.py
 %{_unitdir}/workspace-license.service
 %{_bindir}/*
 
@@ -295,6 +232,10 @@ fi
 - DP-002: 一键依赖部署 (qemu-kvm, libvirt, FreeRDP, PyQt5)
 - DP-003: 硬件兼容性自动检测
 - DP-004: U盘安装介质支持
-- 添加 lib/ 共享库和 etc/ 配置文件打包
+- 添加 etc/ 配置文件打包
 - 添加 systemd 服务文件安装
 - 添加管理控制台桌面快捷方式
+* Sat May 17 2026 Workspace Tools Maintainer <maintainer@workspace-tools.com> - 1.0.0-3
+- 适配编译后的 ELF 二进制文件 (shc + PyInstaller)
+- 移除 lib/ 共享库目录引用 (已内联到二进制中)
+- 所有二进制安装到 /opt/workspace/bin/ 并创建符号链接
