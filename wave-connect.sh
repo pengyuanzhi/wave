@@ -176,13 +176,13 @@ read_config() {
 
             # 映射到配置变量
             case "$key" in
-                host|ip|server|address|RDP_IP|WS_IP)
+                host|ip|server|address|RDP_IP|WAVE_IP)
                     CONFIG_HOST="$value"
                     ;;
-                username|user|RDP_USER|WS_USER)
+                username|user|RDP_USER|WAVE_USER)
                     CONFIG_USERNAME="$value"
                     ;;
-                password|pass|RDP_PASS|WS_PASS)
+                password|pass|RDP_PASS|WAVE_PASS)
                     CONFIG_PASSWORD="$value"
                     ;;
             esac
@@ -211,9 +211,9 @@ update_config() {
 # 将此文件与 wave-connect 放在同一个目录下使用
 
 # 工作区信息
-WS_IP="$host"
-WS_USER="$username"
-WS_PASS="$password"
+WAVE_IP="$host"
+WAVE_USER="$username"
+WAVE_PASS="$password"
 EOF
         echo -e "${YELLOW}已创建新配置文件: $CONFIG_FILE${NC}"
         return
@@ -227,19 +227,19 @@ EOF
     while IFS= read -r line || [ -n "$line" ]; do
         local skip_line=false
         
-        # 检查是否是 WS_IP 行
-        if [[ "$line" =~ ^WS_IP= ]]; then
-            echo "WS_IP=\"$host\""
+        # 检查是否是 WAVE_IP 行
+        if [[ "$line" =~ ^WAVE_IP= ]]; then
+            echo "WAVE_IP=\"$host\""
             skip_line=true
             updated=true
-        # 检查是否是 WS_USER 行
-        elif [[ "$line" =~ ^WS_USER= ]]; then
-            echo "WS_USER=\"$username\""
+        # 检查是否是 WAVE_USER 行
+        elif [[ "$line" =~ ^WAVE_USER= ]]; then
+            echo "WAVE_USER=\"$username\""
             skip_line=true
             updated=true
-        # 检查是否是 WS_PASS 行
-        elif [[ "$line" =~ ^WS_PASS= ]]; then
-            echo "WS_PASS=\"$password\""
+        # 检查是否是 WAVE_PASS 行
+        elif [[ "$line" =~ ^WAVE_PASS= ]]; then
+            echo "WAVE_PASS=\"$password\""
             skip_line=true
             updated=true
         fi
@@ -254,9 +254,9 @@ EOF
         cat >> "$temp_file" << EOF
 
 # Wave Connect 配置文件
-WS_IP="$host"
-WS_USER="$username"
-WS_PASS="$password"
+WAVE_IP="$host"
+WAVE_USER="$username"
+WAVE_PASS="$password"
 EOF
     fi
     

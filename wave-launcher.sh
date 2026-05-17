@@ -54,7 +54,7 @@ readonly SLEEP_MARKER="${APPDATA_PATH}/sleep_marker"
 # OTHER
 readonly CONTAINER_NAME="WaveContainer"
 # 默认端口，可被配置文件覆盖
-WS_PORT=3389
+WAVE_PORT=3389
 readonly DOCKER_IP="127.0.0.1"
 # shellcheck disable=SC2155
 readonly RUNID="${RANDOM}"
@@ -62,11 +62,11 @@ readonly RUNID="${RANDOM}"
 ### GLOBAL VARIABLES ###
 
 # 配置变量
-WS_USER=""
-WS_PASS=""
-WS_ASKPASS=""
-WS_DOMAIN=""
-WS_IP=""
+WAVE_USER=""
+WAVE_PASS=""
+WAVE_ASKPASS=""
+WAVE_DOMAIN=""
+WAVE_IP=""
 VM_NAME="WaveVM"
 WAFLAVOR="libvirt" # 默认为 libvirt
 
@@ -185,9 +185,9 @@ function silentThrowExit() {
             ERROR_MSG="错误: 服务启动失败\n\n请检查虚拟机状态和配置"
             ;;
         "$EC_BAD_PORT")
-            dprint "ERROR: 连接端口不可达: $WS_PORT"
-            log_error "error" "连接端口不可达: $WS_PORT (IP: $WS_IP)"
-            ERROR_MSG="错误: 无法连接到虚拟机\n\n端口: $WS_PORT\nIP: $WS_IP\n\n请检查虚拟机是否正在运行"
+            dprint "ERROR: 连接端口不可达: $WAVE_PORT"
+            log_error "error" "连接端口不可达: $WAVE_PORT (IP: $WAVE_IP)"
+            ERROR_MSG="错误: 无法连接到虚拟机\n\n端口: $WAVE_PORT\nIP: $WAVE_IP\n\n请检查虚拟机是否正在运行"
             ;;
         "$EC_UNSUPPORTED_APP")
             dprint "ERROR: 不支持的应用程序"
@@ -258,8 +258,8 @@ function loadConfig() {
         # shellcheck source=/dev/null
         source "$CONFIG_PATH"
         dprint "配置加载完成"
-        log_info "app" "配置加载完成 (VM: $VM_NAME, IP: ${WS_IP:-动态})"
-        if [ -z "$WS_IP" ] || [ -z "$WS_USER" ] || [ -z "$WS_PASS" ]; then
+        log_info "app" "配置加载完成 (VM: $VM_NAME, IP: ${WAVE_IP:-动态})"
+        if [ -z "$WAVE_IP" ] || [ -z "$WAVE_USER" ] || [ -z "$WAVE_PASS" ]; then
             silentThrowExit $EC_MISSING_CONFIG
         fi
         # 验证虚拟机名称
@@ -269,8 +269,8 @@ function loadConfig() {
             VM_NAME="WaveVM"
         fi
         # 验证端口（静默设置默认值）
-        if [ -z "$WS_PORT" ]; then
-            WS_PORT=3389
+        if [ -z "$WAVE_PORT" ]; then
+            WAVE_PORT=3389
         fi
     else
         silentThrowExit $EC_MISSING_CONFIG
@@ -407,13 +407,13 @@ function checkVMRunning() {
         TIME_ELAPSED=0
         while (( TIME_ELAPSED < BOOT_TIMEOUT )); do
             # 动态发现 IP（如果配置中没有固定 IP）
-            if [[ -z "$WS_IP" ]]; then
-                WS_IP=$(findVMIP)
+            if [[ -z "$WAVE_IP" ]]; then
+                WAVE_IP=$(findVMIP)
             fi
             if virsh list --state-running --name | grep -Fxq "$VM_NAME"; then
-                if [ -n "$WS_IP" ] && timeout 1 bash -c ">/dev/tcp/$WS_IP/$WS_PORT" 2>/dev/null; then
-                    dprint "VM 已就绪 (IP: $WS_IP)"
-                    log_info "vm" "VM 已就绪 (IP: $WS_IP, 端口: $WS_PORT)"
+                if [ -n "$WAVE_IP" ] && timeout 1 bash -c ">/dev/tcp/$WAVE_IP/$WAVE_PORT" 2>/dev/null; then
+                    dprint "VM 已就绪 (IP: $WAVE_IP)"
+                    log_info "vm" "VM 已就绪 (IP: $WAVE_IP, 端口: $WAVE_PORT)"
                     sleep 10 # 额外缓冲，等待 Windows 完成初始化
                     break
                 fi
@@ -467,19 +467,19 @@ function checkPortOpen() {
     local TIME_INTERVAL=5
 
     # 动态发现 IP（如果配置中没有固定 IP）
-    if [ -z "$WS_IP" ]; then
+    if [ -z "$WAVE_IP" ]; then
         while (( TIME_ELAPSED < TIME_LIMIT )); do
-            WS_IP=$(findVMIP)
-            [ -n "$WS_IP" ] && break
+            WAVE_IP=$(findVMIP)
+            [ -n "$WAVE_IP" ] && break
             sleep $TIME_INTERVAL
             TIME_ELAPSED=$((TIME_ELAPSED + TIME_INTERVAL))
         done
-        [ -z "$WS_IP" ] && silentThrowExit $EC_NO_IP
-        dprint "动态发现 VM IP: $WS_IP"
+        [ -z "$WAVE_IP" ] && silentThrowExit $EC_NO_IP
+        dprint "动态发现 VM IP: $WAVE_IP"
     fi
 
     # 快速检查：端口立即可达则直接返回
-    if timeout 3 nc -z "$WS_IP" "$WS_PORT" &>/dev/null; then
+    if timeout 3 nc -z "$WAVE_IP" "$WAVE_PORT" &>/dev/null; then
         return
     fi
 
@@ -491,7 +491,7 @@ function checkPortOpen() {
     while [ $TIME_ELAPSED -lt $BOOT_TIMEOUT ]; do
         sleep 5
         TIME_ELAPSED=$((TIME_ELAPSED + 5))
-        if timeout 3 nc -z "$WS_IP" "$WS_PORT" &>/dev/null; then
+        if timeout 3 nc -z "$WAVE_IP" "$WAVE_PORT" &>/dev/null; then
             dprint "RDP 端口已恢复（等待了 ${TIME_ELAPSED} 秒），等待 Windows 初始化..."
             sleep 10
             return
@@ -684,8 +684,8 @@ function runCommand() {
 
         $CLIENT_COMMAND \
         /cert:ignore \
-        /v:"$WS_IP:$WS_PORT" \
-        /u:"$WS_USER" \
+        /v:"$WAVE_IP:$WAVE_PORT" \
+        /u:"$WAVE_USER" \
         ${RDP_PASSWORD_ARG} \
         /app:program:"$WIN_EXECUTABLE" \
         ${DRIVE_ARGS} \
@@ -768,8 +768,8 @@ function doPreLogin() {
 
     DISPLAY="$login_display" $CLIENT_COMMAND \
         /cert:ignore \
-        /v:"$WS_IP:$WS_PORT" \
-        /u:"$WS_USER" \
+        /v:"$WAVE_IP:$WAVE_PORT" \
+        /u:"$WAVE_USER" \
         ${RDP_PASSWORD_ARG} \
         +clipboard \
         /size:1024x768 \
@@ -891,9 +891,9 @@ if [ ! -f "$CONFIG_PATH" ]; then
 VM_NAME="WaveVM"
 
 # RDP 连接信息
-WS_IP="192.168.122.28"
-WS_USER="sclead"
-WS_PASS="sclead"
+WAVE_IP="192.168.122.28"
+WAVE_USER="sclead"
+WAVE_PASS="sclead"
 EOF
     dprint "已创建默认配置文件: $CONFIG_PATH"
     echo "默认配置已生成，请编辑 $CONFIG_PATH 后重新运行。"
@@ -928,9 +928,9 @@ if [[ "$1" != "help" ]] && [[ "$1" != "kill" ]] && [[ "$1" != "clean" ]]; then
 fi
 
 # 处理密码
-RDP_PASSWORD_ARG="/p:$WS_PASS"
-if [[ ! -z "$WS_ASKPASS" ]]; then
-    export FREERDP_ASKPASS="$WS_ASKPASS"
+RDP_PASSWORD_ARG="/p:$WAVE_PASS"
+if [[ ! -z "$WAVE_ASKPASS" ]]; then
+    export FREERDP_ASKPASS="$WAVE_ASKPASS"
     unset RDP_PASSWORD_ARG
 fi
 

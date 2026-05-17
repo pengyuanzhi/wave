@@ -64,7 +64,7 @@ sudo wave-console
 
 ```bash
 VM_NAME="WaveVM"
-WS_IP="192.168.122.28"
-WS_USER="sclead"
-WS_PASS="sclead"
+WAVE_IP="192.168.122.28"
+WAVE_USER="sclead"
+WAVE_PASS="sclead"
 ```
