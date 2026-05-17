@@ -68,13 +68,20 @@ mkdir -p %{buildroot}%{bin_dir}
 mkdir -p %{buildroot}%{apps_dir}
 mkdir -p %{buildroot}%{etc_dir}
 mkdir -p %{buildroot}%{_bindir}
-mkdir -p %{buildroot}%{_unitdir}
+mkdir -p %{buildroot}/usr/lib/systemd/system
 
-# 复制编译后的二进制文件到 bin 目录
+# 复制编译后的二进制文件到 bin 目录（从 tarball 的 bin/ 子目录）
+if [ -d "bin" ]; then
+    install -m 755 bin/workspace-launcher bin/workspace-app bin/workspace-connect \
+                     bin/workspace-license bin/workspace-installer \
+                     bin/workspace-config bin/workspace-console \
+                     %{buildroot}%{bin_dir}/ 2>/dev/null || true
+fi
+# 兼容：二进制也可能在 tarball 根目录
 for binary in workspace-launcher workspace-app workspace-connect \
               workspace-license workspace-installer \
               workspace-config workspace-console; do
-    if [ -f "$binary" ]; then
+    if [ -f "$binary" ] && [ ! -f "%{buildroot}%{bin_dir}/$binary" ]; then
         install -m 755 "$binary" %{buildroot}%{bin_dir}/
     fi
 done
@@ -95,9 +102,12 @@ if [ -f "workspace.conf" ]; then
 fi
 
 # 安装 systemd 服务文件 (从 etc 目录)
-if [ -f "%{buildroot}%{etc_dir}/workspace-license.service" ]; then
+if [ -f "etc/workspace-license.service" ]; then
+    install -m 644 etc/workspace-license.service \
+       %{buildroot}/usr/lib/systemd/system/workspace-license.service
+elif [ -f "%{buildroot}%{etc_dir}/workspace-license.service" ]; then
     cp %{buildroot}%{etc_dir}/workspace-license.service \
-       %{buildroot}%{_unitdir}/workspace-license.service
+       %{buildroot}/usr/lib/systemd/system/workspace-license.service
 fi
 
 # 创建到 /usr/local/bin 的符号链接
@@ -186,7 +196,7 @@ if [ "$1" = 0 ]; then
     systemctl disable workspace-license 2>/dev/null || true
 
     # 删除 systemd 服务文件
-    rm -f %{_unitdir}/workspace-license.service 2>/dev/null || true
+    rm -f /usr/lib/systemd/system/workspace-license.service 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
 
     # 删除桌面快捷方式
@@ -218,24 +228,21 @@ fi
 %dir %{bin_dir}
 %{bin_dir}/*
 %dir %{apps_dir}
+%{apps_dir}/*/*
 %dir %{etc_dir}
 %{etc_dir}/*
-%{_unitdir}/workspace-license.service
+/usr/lib/systemd/system/workspace-license.service
 %{_bindir}/*
 
 %changelog
-* Sun Apr 26 2026 Workspace Tools Maintainer <maintainer@workspace-tools.com> - 1.0.0-1
-- 初始版本
-- 支持自定义安装路径
+* Sun May 17 2026 Workspace Tools Maintainer <maintainer@workspace-tools.com> - 1.0.0-3
+- 适配编译后的 ELF 二进制文件 (shc + PyInstaller)
+- 移除 lib/ 共享库目录引用 (已内联到二进制中)
+- 所有二进制安装到 /opt/workspace/bin/ 并创建符号链接
 * Sat May 16 2026 Workspace Tools Maintainer <maintainer@workspace-tools.com> - 1.0.0-2
 - DP-001: 图形化安装向导 (zenity)
 - DP-002: 一键依赖部署 (qemu-kvm, libvirt, FreeRDP, PyQt5)
 - DP-003: 硬件兼容性自动检测
 - DP-004: U盘安装介质支持
-- 添加 etc/ 配置文件打包
-- 添加 systemd 服务文件安装
-- 添加管理控制台桌面快捷方式
-* Sat May 17 2026 Workspace Tools Maintainer <maintainer@workspace-tools.com> - 1.0.0-3
-- 适配编译后的 ELF 二进制文件 (shc + PyInstaller)
-- 移除 lib/ 共享库目录引用 (已内联到二进制中)
-- 所有二进制安装到 /opt/workspace/bin/ 并创建符号链接
+* Sun Apr 26 2026 Workspace Tools Maintainer <maintainer@workspace-tools.com> - 1.0.0-1
+- 初始版本
