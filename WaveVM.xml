@@ -1,88 +1,131 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<domain type="kvm">
-  <name>WaveVM</name>
+<!--
+WARNING: THIS IS AN AUTO-GENERATED FILE. CHANGES TO IT ARE LIKELY TO BE
+OVERWRITTEN AND LOST. Changes to this xml configuration should be made using:
+  virsh edit WorkspaceVM
+or other application using the libvirt API.
+-->
+
+<domain type='kvm'>
+  <name>WorkspaceVM</name>
   <uuid>d4289710-2454-42cd-9b56-9f6547ce1b91</uuid>
-  <memory unit="KiB">7340032</memory>
-  <currentMemory unit="KiB">7340032</currentMemory>
-  <vcpu placement="static">6</vcpu>
+  <memory unit='KiB'>8388608</memory>
+  <currentMemory unit='KiB'>8388608</currentMemory>
+  <vcpu placement='static'>12</vcpu>
+  <resource>
+    <partition>/machine</partition>
+  </resource>
   <os>
-    <type arch="x86_64" machine="pc-i440fx-8.2">hvm</type>
-    <boot dev="hd" />
+    <type arch='x86_64' machine='pc-i440fx-8.2'>hvm</type>
+    <boot dev='hd'/>
   </os>
   <features>
-    <acpi />
-    <apic />
+    <acpi/>
+    <apic/>
     <kvm>
-      <hidden state="on" />
+      <hidden state='on'/>
     </kvm>
   </features>
-  <cpu mode="host-model" check="partial" />
-  <clock offset="utc" />
+  <cpu mode='custom' match='exact' check='full'>
+    <model fallback='forbid'>Dhyana</model>
+    <vendor>Hygon</vendor>
+    <feature policy='require' name='pclmuldq'/>
+    <feature policy='require' name='x2apic'/>
+    <feature policy='require' name='tsc-deadline'/>
+    <feature policy='require' name='aes'/>
+    <feature policy='require' name='hypervisor'/>
+    <feature policy='require' name='tsc_adjust'/>
+    <feature policy='require' name='sha-ni'/>
+    <feature policy='require' name='arch-capabilities'/>
+    <feature policy='require' name='xsaves'/>
+    <feature policy='require' name='cmp_legacy'/>
+    <feature policy='require' name='perfctr_core'/>
+    <feature policy='require' name='clzero'/>
+    <feature policy='require' name='xsaveerptr'/>
+    <feature policy='require' name='virt-ssbd'/>
+    <feature policy='disable' name='npt'/>
+    <feature policy='disable' name='lbrv'/>
+    <feature policy='disable' name='nrip-save'/>
+    <feature policy='disable' name='tsc-scale'/>
+    <feature policy='disable' name='vmcb-clean'/>
+    <feature policy='disable' name='pause-filter'/>
+    <feature policy='disable' name='pfthreshold'/>
+    <feature policy='disable' name='v-vmsave-vmload'/>
+    <feature policy='disable' name='vgif'/>
+    <feature policy='disable' name='svme-addr-chk'/>
+    <feature policy='require' name='lfence-always-serializing'/>
+    <feature policy='require' name='rdctl-no'/>
+    <feature policy='require' name='skip-l1dfl-vmentry'/>
+    <feature policy='require' name='mds-no'/>
+    <feature policy='require' name='pschange-mc-no'/>
+    <feature policy='require' name='gds-no'/>
+    <feature policy='disable' name='monitor'/>
+    <feature policy='disable' name='svm'/>
+    <feature policy='require' name='topoext'/>
+  </cpu>
+  <clock offset='utc'/>
   <on_poweroff>destroy</on_poweroff>
   <on_reboot>restart</on_reboot>
   <on_crash>destroy</on_crash>
   <devices>
     <emulator>/usr/libexec/qemu-kvm</emulator>
-    <controller type="pci" index="0" model="pci-root" />
-    <controller type="sata" index="0">
-      <address type="pci" domain="0x0000" bus="0x00" slot="0x04" function="0x0" />
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='/home/sclead/.images/system.qcow2'/>
+      <target dev='sda' bus='sata'/>
+      <address type='drive' controller='0' bus='0' target='0' unit='0'/>
+    </disk>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='/var/lib/libvirt/images/data.qcow2'/>
+      <target dev='sdb' bus='sata'/>
+      <address type='drive' controller='0' bus='0' target='0' unit='1'/>
+    </disk>
+    <controller type='pci' index='0' model='pci-root'/>
+    <controller type='sata' index='0'>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x04' function='0x0'/>
     </controller>
-	<controller type='usb' index='1' model='piix3-uhci'>
-		<address type='pci' domain='0x0000' bus='0x00' slot='0x10' function='0x0'/>
-	</controller>	
-    <interface type="network">
-      <mac address="52:54:00:00:00:02" />
-      <source network="default" />
-      <model type="e1000" />
-      <address type="pci" domain="0x0000" bus="0x00" slot="0x03" function="0x0" />
+    <controller type='usb' index='0' model='piix3-uhci'>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x01' function='0x2'/>
+    </controller>
+    <controller type='usb' index='1' model='piix3-uhci'>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x10' function='0x0'/>
+    </controller>
+    <interface type='network'>
+      <mac address='52:54:00:00:00:02'/>
+      <source network='default'/>
+      <model type='e1000'/>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x03' function='0x0'/>
     </interface>
-    <input type="tablet" bus="usb">
-      <address type="usb" bus="0" port="1" />
+    <input type='tablet' bus='usb'>
+      <address type='usb' bus='0' port='1'/>
     </input>
-    <input type="mouse" bus="ps2" />
-    <input type="keyboard" bus="ps2" />
-    <graphics type="vnc" port="-1" autoport="yes" listen="0.0.0.0">
-      <listen type="address" address="0.0.0.0" />
+    <input type='mouse' bus='ps2'/>
+    <input type='keyboard' bus='ps2'/>
+    <graphics type='vnc' port='-1' autoport='yes' listen='0.0.0.0'>
+      <listen type='address' address='0.0.0.0'/>
     </graphics>
-    <audio id="1" type="none" />
+    <audio id='1' type='none'/>
     <video>
-      <model type="virtio" heads="1" primary="yes">
-        <acceleration accel3d="no" />
+      <model type='virtio' heads='1' primary='yes'>
+        <acceleration accel3d='no'/>
       </model>
-      <address type="pci" domain="0x0000" bus="0x00" slot="0x02" function="0x0" />
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x02' function='0x0'/>
     </video>
-    <memballoon model="virtio">
-      <address type="pci" domain="0x0000" bus="0x00" slot="0x05" function="0x0" />
+    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x02' slot='0x00' function='0x0'/>
+      </source>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x06' function='0x0'/>
+    </hostdev>
+    <hostdev mode='subsystem' type='pci' managed='yes'>
+      <source>
+        <address domain='0x0000' bus='0x02' slot='0x00' function='0x1'/>
+      </source>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x07' function='0x0'/>
+    </hostdev>
+    <memballoon model='virtio'>
+      <address type='pci' domain='0x0000' bus='0x00' slot='0x05' function='0x0'/>
     </memballoon>
-    <disk type="file" device="disk">
-      <driver name="qemu" type="qcow2" />
-      <source file="/home/sclead/Images/win10.qcow2" />
-      <target dev="sda" bus="sata" />
-      <address type="drive" controller="0" bus="0" target="0" unit="0" />
-    </disk>
-    <disk type="file" device="disk">
-      <driver name="qemu" type="qcow2" />
-      <source file="/home/sclead/images/winapps-data.qcow2" />
-      <target dev="sdb" bus="sata" />
-      <address type="drive" controller="0" bus="0" target="0" unit="1" />
-    </disk>
-    <hostdev mode="subsystem" type="pci" managed="yes">
-      <source>
-        <address domain="0x0000" bus="02" slot="00" function="0" />
-      </source>
-    </hostdev>
-    <hostdev mode="subsystem" type="pci" managed="yes">
-      <source>
-        <address domain="0x0000" bus="03" slot="00" function="0" />
-      </source>
-    </hostdev>
-	<!-- HASP 加密狗 直通（Bus 001 Device 018）-->
-	<hostdev mode='subsystem' type='usb' managed='yes'>
-	  <source>
-		<vendor id='0x0529'/>
-		<product id='0x0001'/>
-	  </source>
-	  <address type='usb' bus='1' port='1'/>
-	</hostdev>	
   </devices>
+  <seclabel type='dynamic' model='dac' relabel='yes'/>
 </domain>

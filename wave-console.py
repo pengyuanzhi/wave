@@ -31,7 +31,7 @@ try:
         QTableWidget, QTableWidgetItem, QAbstractItemView,
         QProgressBar, QFrame, QSpinBox, QCheckBox, QScrollArea
     )
-    from PyQt5.QtCore import Qt, QTimer, QThread, pyqtSignal
+    from PyQt5.QtCore import Qt, QTimer, QThread, pyqtSignal, QDir
     from PyQt5.QtGui import QFont, QColor, QIcon, QPalette, QPixmap
 except ImportError:
     print("错误: PyQt5 未安装")
@@ -182,14 +182,34 @@ COLOR_MUTED = "#757575"
 # 日志记录
 # ============================================================================
 
+def _fix_log_permissions():
+    """确保日志目录和文件对实际用户可读写"""
+    try:
+        import pwd
+        for p in pwd.getpwall():
+            if p.pw_uid >= 1000 and p.pw_name != "nobody":
+                uid, gid = p.pw_uid, p.pw_gid
+                if os.geteuid() == 0:
+                    if os.path.isdir(LOG_DIR):
+                        os.chown(LOG_DIR, uid, gid)
+                    if os.path.isfile(LOG_FILE):
+                        os.chown(LOG_FILE, uid, gid)
+                break
+    except Exception:
+        pass
+
+
 def _log(level, module, message):
     """写入日志到统一日志文件"""
     try:
+        first_create = not os.path.isdir(LOG_DIR)
         os.makedirs(LOG_DIR, exist_ok=True)
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = f"[{ts}] [{level}] [{module}] {message}\n"
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(entry)
+        if first_create:
+            _fix_log_permissions()
     except Exception:
         pass
 
@@ -208,13 +228,21 @@ def log_error(module, message):
 # ============================================================================
 
 def _source_libs_cmd():
-    """构建 source 所有库的 bash 命令前缀"""
+    """构建 source 所有库的 bash 命令前缀（支持 .enc 混淆文件）"""
     libs = ["logger.sh", "hardware.sh", "license.sh", "permission.sh", "network.sh"]
     parts = []
+    lib_dirs = [ACTIVE_LIB_DIR, LIB_DIR, "/opt/wave/lib"]
     for lib in libs:
-        path = os.path.join(ACTIVE_LIB_DIR, lib)
-        parts.append(f'source "{path}" 2>/dev/null')
-    return "; ".join(parts)
+        for lib_dir in lib_dirs:
+            enc = os.path.join(lib_dir, lib + ".enc")
+            plain = os.path.join(lib_dir, lib)
+            if os.path.isfile(enc):
+                parts.append(f"eval \"$(base64 -d '{enc}')\" 2>/dev/null")
+                break
+            elif os.path.isfile(plain):
+                parts.append(f"source '{plain}' 2>/dev/null")
+                break
+    return "; ".join(parts) if parts else "true"
 
 
 def run_bash(cmd, timeout=15):
@@ -311,6 +339,9 @@ class WaveConsole(QMainWindow):
         self.resize(1000, 720)
         log_info("console", "管理控制台启动")
 
+        # 以 root 权限采集硬件指纹并缓存，供 wave-launcher.sh 普通用户读取
+        self._cache_fingerprint()
+
         # VM 配置状态
         self.vm_root_element = None
         self.vm_config = {}
@@ -319,6 +350,29 @@ class WaveConsole(QMainWindow):
         self.vm_disk_widgets = []
 
         self._init_ui()
+
+    def _cache_fingerprint(self):
+        """采集硬件指纹并缓存到文件，供 wave-launcher.sh 普通用户读取"""
+        try:
+            stdout, _, rc = run_bash_simple("bash -c 'source /opt/wave/lib/hardware.sh 2>/dev/null || source /home/sclead/wave/wave/lib/hardware.sh 2>/dev/null; hw_collect_fingerprint 2>/dev/null; echo $HW_FINGERPRINT'")
+            fp = stdout.strip()
+            if rc == 0 and fp and len(fp) == 64:
+                # 写入多个位置确保 launcher 能找到
+                for cache_dir in [LICENSE_DIR, os.path.join(SCRIPT_DIR, ".license")]:
+                    cache_file = os.path.join(cache_dir, ".fingerprint_cache")
+                    try:
+                        os.makedirs(cache_dir, exist_ok=True)
+                        with open(cache_file, 'w') as f:
+                            f.write(fp)
+                        os.chmod(cache_file, 0o644)
+                        self._chown_to_user(cache_file)
+                    except Exception:
+                        pass
+                log_info("console", f"硬件指纹已缓存: {fp[:16]}...")
+            else:
+                log_warn("console", f"硬件指纹采集失败: rc={rc}, output={stdout.strip()[:50]}")
+        except Exception as e:
+            log_warn("console", f"硬件指纹缓存失败: {e}")
 
     def _init_ui(self):
         """初始化界面"""
@@ -449,8 +503,6 @@ class WaveConsole(QMainWindow):
 
     def _refresh_overview(self):
         """刷新概览信息"""
-        log_info("overview", "刷新概览信息")
-        self.status_bar.showMessage("正在刷新概览信息...")
 
         # 系统信息
         stdout, _, _ = run_bash_simple('hostname')
@@ -642,8 +694,12 @@ class WaveConsole(QMainWindow):
         stop_btn = QPushButton("关闭虚拟机")
         stop_btn.setStyleSheet(BTN_DANGER)
         stop_btn.clicked.connect(self._vm_stop)
+        connect_btn = QPushButton("连接虚拟机")
+        connect_btn.setStyleSheet(BTN_INFO)
+        connect_btn.clicked.connect(self._vm_connect)
         ctrl_layout.addWidget(start_btn)
         ctrl_layout.addWidget(stop_btn)
+        ctrl_layout.addWidget(connect_btn)
         ctrl_layout.addStretch()
         ctrl_group.setLayout(ctrl_layout)
         layout.addWidget(ctrl_group)
@@ -801,20 +857,18 @@ class WaveConsole(QMainWindow):
                 if len(parts) >= 2:
                     target, source = parts[0], parts[1]
                     if source.endswith('.qcow2'):
-                        name = os.path.basename(source)
                         # 获取磁盘容量
                         cap_stdout, _, cap_rc = run_bash_simple(
                             f'LANG=C {VIRSH_CMD} domblkinfo {vm_name} {target} 2>/dev/null | grep "^Capacity" | awk \'{{print $2}}\''
                         )
                         if cap_rc == 0 and cap_stdout:
                             gb = int(cap_stdout) / 1024 / 1024 / 1024
-                            disk_info.append(f"{name} ({gb:.0f}GB)")
+                            disk_info.append(f"{source} ({gb:.0f}GB)")
                         else:
-                            disk_info.append(name)
+                            disk_info.append(source)
         if not disk_info:
             for d in self.vm_disks:
-                name = os.path.basename(d.get('path', ''))
-                disk_info.append(name)
+                disk_info.append(d.get('path', ''))
         self.vm_status_disk_list.clear()
         if disk_info:
             for d in disk_info:
@@ -859,33 +913,169 @@ class WaveConsole(QMainWindow):
     def _vm_start(self):
         """启动虚拟机"""
         vm_name = _get_vm_name()
-        log_info("vm", f"启动虚拟机 {vm_name}")
+        log_info("vm", f"启动虚拟机: {vm_name}")
         stdout, _, rc = run_bash_simple(f'LANG=C {VIRSH_CMD} domstate {vm_name} 2>&1')
         state = stdout.strip().lower() if rc == 0 else ""
+        log_info("vm", f"虚拟机当前状态: {state or '未知'}")
         if state == "running":
             self.status_bar.showMessage("虚拟机已在运行中")
-        elif state in ("shut off", "saved", "paused"):
-            run_bash_simple(f'{VIRSH_CMD} start {vm_name} 2>&1')
-            self.status_bar.showMessage("虚拟机已启动")
-        else:
-            run_bash_simple(f'{VIRSH_CMD} start {vm_name} 2>&1')
-            self.status_bar.showMessage("虚拟机已启动")
+            log_info("vm", "虚拟机已在运行中，跳过启动")
+            return
+        if state in ("shut off", "saved", "paused", ""):
+            stdout, stderr, rc = run_bash_simple(f'{VIRSH_CMD} start {vm_name} 2>&1')
+            if rc == 0:
+                log_info("vm", f"虚拟机启动成功: {vm_name}")
+                self.status_bar.showMessage("虚拟机已启动")
+            else:
+                log_error("vm", f"虚拟机启动失败: {stderr or stdout}")
+                QMessageBox.warning(self, "启动失败", f"虚拟机启动失败:\n{stderr or stdout}")
         self._refresh_vm_tab()
 
     def _vm_stop(self):
         """关闭虚拟机"""
         vm_name = _get_vm_name()
+        log_info("vm", f"关闭虚拟机: {vm_name}")
         reply = QMessageBox.question(
             self, "确认关闭", "确定要关闭虚拟机吗？\n未保存的工作可能会丢失。",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         if reply != QMessageBox.Yes:
             return
-        self.status_bar.showMessage("正在关闭虚拟机...")
-        log_info("vm", f"关闭虚拟机 {vm_name}")
-        run_bash_simple(f'{VIRSH_CMD} shutdown {vm_name} 2>&1')
-        self.status_bar.showMessage("已发送关机指令")
+        log_info("vm", f"确认关闭虚拟机: {vm_name}")
+
+        # 先尝试优雅关机
+        stdout, stderr, rc = run_bash_simple(f'{VIRSH_CMD} shutdown {vm_name} 2>&1')
+        log_info("vm", f"virsh shutdown 返回: rc={rc}, stdout={stdout}, stderr={stderr}")
+
+        # 等待 5 秒检查是否关机成功
+        from PyQt5.QtCore import QElapsedTimer
+        timer = QElapsedTimer()
+        timer.start()
+        while timer.elapsed() < 5000:
+            QApplication.processEvents()
+            import time
+            time.sleep(0.5)
+
+        stdout2, _, rc2 = run_bash_simple(f'LANG=C {VIRSH_CMD} domstate {vm_name} 2>&1')
+        state = stdout2.strip().lower() if rc2 == 0 else ""
+        log_info("vm", f"关机后状态: {state}")
+
+        if state == "running":
+            log_warn("vm", "优雅关机未生效，使用 destroy 强制关机")
+            stdout3, stderr3, rc3 = run_bash_simple(f'{VIRSH_CMD} destroy {vm_name} 2>&1')
+            log_info("vm", f"virsh destroy 返回: rc={rc3}, stdout={stdout3}, stderr={stderr3}")
+
         self._refresh_vm_tab()
+
+    def _vm_connect(self):
+        """连接虚拟机远程桌面"""
+        vm_name = _get_vm_name()
+        log_info("vm", f"=== 开始连接虚拟机远程桌面 ===")
+        log_info("vm", f"VM名称: {vm_name}")
+        log_info("vm", f"SCRIPT_DIR: {SCRIPT_DIR}")
+        log_info("vm", f"WAVE_DIR: {WAVE_DIR}")
+
+        # 检查虚拟机是否在运行
+        check_cmd = f'LANG=C {VIRSH_CMD} domstate {vm_name} 2>&1'
+        log_info("vm", f"执行命令: {check_cmd}")
+        stdout, stderr, rc = run_bash_simple(check_cmd)
+        state = stdout.strip().lower() if rc == 0 else ""
+        log_info("vm", f"虚拟机状态: state={state}, rc={rc}, stdout={stdout.strip()}, stderr={stderr.strip()}")
+        if state != "running":
+            QMessageBox.warning(self, "提示", f"虚拟机未运行 (state={state})，请先启动虚拟机")
+            log_warn("vm", f"虚拟机未运行，无法连接: state={state}")
+            return
+
+        # 读取连接配置
+        host, username, password = "", "", ""
+        for conf_path in [
+            os.path.join(SCRIPT_DIR, "wave.conf"),
+            os.path.join(WAVE_DIR, "wave.conf"),
+        ]:
+            log_info("vm", f"检查配置文件: {conf_path}, 存在={os.path.isfile(conf_path)}")
+            if os.path.isfile(conf_path):
+                try:
+                    with open(conf_path, 'r') as f:
+                        for line in f:
+                            if line.strip().startswith("#") or "=" not in line:
+                                continue
+                            k, v = line.split("=", 1)
+                            k = k.strip().upper()
+                            v = v.strip().strip('"\'')
+                            if k in ("WAVE_IP", "RDP_IP", "HOST"):
+                                host = v
+                            elif k in ("WAVE_USER", "RDP_USER", "USERNAME"):
+                                username = v
+                            elif k in ("WAVE_PASS", "RDP_PASS", "PASSWORD"):
+                                password = v
+                    log_info("vm", f"从 {conf_path} 读取配置: host={host}, user={username}")
+                except Exception as e:
+                    log_warn("vm", f"读取配置文件失败: {conf_path}, 错误: {e}")
+            if host:
+                break
+
+        # 如果配置中没有 IP，尝试从 libvirt 获取
+        if not host:
+            ip_cmd = f'LANG=C {VIRSH_CMD} domifaddr {vm_name} 2>/dev/null'
+            log_info("vm", f"配置中无IP，尝试从libvirt获取: {ip_cmd}")
+            ip_stdout, ip_stderr, ip_rc = run_bash_simple(ip_cmd)
+            log_info("vm", f"domifaddr结果: rc={ip_rc}, stdout={ip_stdout.strip()}")
+            # 提取 IP
+            import re
+            ip_match = re.search(r'([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)', ip_stdout)
+            if ip_match:
+                host = ip_match.group(1)
+                log_info("vm", f"从libvirt获取到IP: {host}")
+
+        if not host:
+            log_warn("vm", "无法获取虚拟机 IP 地址")
+            QMessageBox.warning(self, "提示", "无法获取虚拟机 IP 地址，请检查网络配置")
+            return
+
+        if not username:
+            username = "Administrator"
+
+        log_info("vm", f"连接参数: host={host}, user={username}, password={'***' if password else '(空)'}")
+
+        # 查找 RDP 客户端
+        rdp_client = None
+        for client in ["/opt/wave/bin/wave-rdp", "/usr/bin/wave-rdp",
+                        "/usr/bin/xfreerdp3", "/usr/bin/xfreerdp"]:
+            exists = os.path.isfile(client)
+            executable = os.access(client, os.X_OK) if exists else False
+            log_info("vm", f"检查RDP客户端: {client}, 存在={exists}, 可执行={executable}")
+            if exists and executable:
+                rdp_client = client
+                break
+
+        if not rdp_client:
+            # 尝试 which 查找
+            for name in ["wave-rdp", "xfreerdp3", "xfreerdp"]:
+                r = subprocess.run(["which", name], capture_output=True, text=True)
+                if r.returncode == 0:
+                    rdp_client = r.stdout.strip()
+                    log_info("vm", f"通过which找到RDP客户端: {rdp_client}")
+                    break
+
+        if not rdp_client:
+            log_error("vm", "未找到 RDP 客户端")
+            QMessageBox.warning(self, "错误", "未找到 RDP 客户端\n请安装 xfreerdp3 或 wave-rdp")
+            return
+
+        # 构建连接命令
+        cmd_base = f'"{rdp_client}" /v:{host}:3389 /u:{username}'
+        if password:
+            cmd_base += f' /p:{password}'
+        cmd_base += ' +clipboard /scale:100 /title:Wave'
+
+        log_info("vm", f"RDP客户端: {rdp_client}")
+        log_info("vm", f"完整启动参数（可手动执行）:\n{cmd_base}")
+
+        cmd = cmd_base + ' &'
+
+        proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log_info("vm", f"RDP进程已启动, PID={proc.pid}")
+        self.status_bar.showMessage(f"正在连接 {host}...")
 
     # --- VM 硬件配置（硬件配置子页）---
 
@@ -908,6 +1098,7 @@ class WaveConsole(QMainWindow):
 
     def _load_vm_config(self):
         """加载 VM 配置到硬件配置子页"""
+        log_info("vm", "加载虚拟机配置")
         self.vm_config = {"vm_name": _get_vm_name(), "cpus": DEFAULT_CPUS, "memory": DEFAULT_MEMORY}
         self.vm_disks = []
         self.vm_devices = []
@@ -1097,25 +1288,59 @@ class WaveConsole(QMainWindow):
             path_edit = QLineEdit(disk['path'])
             path_edit.setPlaceholderText("/path/to/disk.qcow2")
             fl.addWidget(path_edit)
+
+            browse_btn = QPushButton("浏览")
+            browse_btn.setStyleSheet(
+                "QPushButton { background-color: #EEEEEE; border: 1px solid #BDBDBD; "
+                "border-radius: 3px; padding: 2px 6px; min-height: 22px; font-size: 12px; }"
+                "QPushButton:hover { background-color: #E0E0E0; }"
+                "QPushButton:pressed { background-color: #BDBDBD; }"
+            )
+
+            def _browse_for_disk(checked=False, edit=path_edit):
+                dlg = QFileDialog(self, "选择磁盘镜像", edit.text() or "/var/lib/libvirt/images",
+                                  "QCOW2 磁盘镜像 (*.qcow2);;所有文件 (*.*)")
+                dlg.setFileMode(QFileDialog.ExistingFile)
+                dlg.setOption(QFileDialog.DontUseNativeDialog, True)
+                dlg.setFilter(dlg.filter() | QDir.Hidden)
+                if dlg.exec_() == QDialog.Accepted:
+                    files = dlg.selectedFiles()
+                    if files:
+                        edit.setText(files[0])
+
+            browse_btn.clicked.connect(_browse_for_disk)
+            fl.addWidget(browse_btn)
+
+            fl.addWidget(QLabel("总线:"))
+            bus_combo = QComboBox()
+            bus_combo.addItems(["virtio", "sata", "ide", "scsi", "usb"])
+            bus_type = disk.get("bus", "sata")
+            idx = bus_combo.findText(bus_type)
+            if idx >= 0:
+                bus_combo.setCurrentIndex(idx)
+            fl.addWidget(bus_combo)
+
             frame.setLayout(fl)
             self.vm_disk_config_layout.addWidget(frame)
-            self.vm_disk_widgets.append({'frame': frame, 'path': path_edit, 'index': i})
+            self.vm_disk_widgets.append({'frame': frame, 'path': path_edit, 'bus': bus_combo, 'index': i})
 
         self.vm_disk_config_layout.addStretch()
 
     def _add_disk(self):
         """添加磁盘"""
+        log_info("vm", "添加磁盘")
         filename, _ = QFileDialog.getOpenFileName(
             self, "选择磁盘镜像", "/var/lib/libvirt/images",
             "QCOW2 磁盘镜像 (*.qcow2);;所有文件 (*.*)"
         )
         if filename:
-            self.vm_disks.append({"path": filename, "device": "disk", "bus": "virtio"})
+            self.vm_disks.append({"path": filename, "device": "disk", "bus": "sata"})
             self._update_disk_widgets()
             self.status_bar.showMessage(f"已添加磁盘: {filename}")
 
     def _remove_disk(self):
         """删除磁盘"""
+        log_info("vm", "删除磁盘")
         if not self.vm_disks:
             QMessageBox.warning(self, "警告", "没有可删除的磁盘")
             return
@@ -1140,6 +1365,7 @@ class WaveConsole(QMainWindow):
                 for dev in dialog.get_selected_devices():
                     self.vm_devices.append({"type": "usb", "vid": "", "pid": "", "info": f"USB: {dev}"})
                     self.vm_device_list.addItem(f"USB: {dev}")
+                    log_info("device", f"添加 USB 设备: {dev}")
                 self.status_bar.showMessage(f"已添加 {len(dialog.get_selected_devices())} 个 USB 设备")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"扫描 USB 设备失败: {e}")
@@ -1158,12 +1384,14 @@ class WaveConsole(QMainWindow):
                 for dev in dialog.get_selected_devices():
                     self.vm_devices.append({"type": "pci", "bdf": "", "info": f"PCI: {dev}"})
                     self.vm_device_list.addItem(f"PCI: {dev}")
+                    log_info("device", f"添加 PCI 设备: {dev}")
                 self.status_bar.showMessage(f"已添加 {len(dialog.get_selected_devices())} 个 PCI 设备")
         except Exception as e:
             QMessageBox.critical(self, "错误", f"扫描 PCI 设备失败: {e}")
 
     def _remove_device(self):
         """删除选中的直通设备"""
+        log_info("device", "删除直通设备")
         item = self.vm_device_list.currentItem()
         if item:
             row = self.vm_device_list.row(item)
@@ -1176,6 +1404,7 @@ class WaveConsole(QMainWindow):
 
     def _generate_vm_xml(self):
         """从 UI 状态生成 libvirt XML"""
+        log_info("vm", "生成 VM XML 配置")
         if self.vm_root_element is not None:
             root = self.vm_root_element
 
@@ -1200,6 +1429,7 @@ class WaveConsole(QMainWindow):
                     idx = w['index']
                     if idx < len(self.vm_disks):
                         self.vm_disks[idx]['path'] = w['path'].text().strip()
+                        self.vm_disks[idx]['bus'] = w['bus'].currentText()
 
                 # 移除旧磁盘
                 for d in devices_elem.findall("disk", LIBVIRT_NS):
@@ -1260,7 +1490,7 @@ class WaveConsole(QMainWindow):
 
     def _apply_vm_config(self):
         """应用 VM 配置"""
-        log_info("vm", f"应用虚拟机配置: CPU={self.vm_cpus_spin.value()}, 内存={self.vm_memory_spin.value()}MB, 磁盘={len(self.vm_disks)}, 设备={len(self.vm_devices)}")
+        log_info("vm", f"应用配置: CPU={self.vm_cpus_spin.value()} 核, 内存={self.vm_memory_spin.value()} MB, 磁盘={len(self.vm_disks)}, 设备={len(self.vm_devices)}")
         reply = QMessageBox.question(
             self, "确认", "确定要应用此配置吗？\n配置将保存到虚拟机配置文件。",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
@@ -1313,9 +1543,23 @@ class WaveConsole(QMainWindow):
         list_group = QGroupBox("已注册应用")
         list_layout = QVBoxLayout()
 
-        self.app_list = QListWidget()
-        self.app_list.setSelectionMode(QAbstractItemView.SingleSelection)
-        list_layout.addWidget(self.app_list)
+        self.app_table = QTableWidget()
+        self.app_table.setColumnCount(6)
+        self.app_table.setHorizontalHeaderLabels(["名称", "Windows 路径", "分类", "桌面", "菜单", "任务栏"])
+        self.app_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.app_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.app_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.app_table.verticalHeader().setVisible(False)
+        self.app_table.setAlternatingRowColors(True)
+        header = self.app_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        list_layout.addWidget(self.app_table)
+        self.app_table.cellDoubleClicked.connect(self._app_edit)
 
         list_group.setLayout(list_layout)
         layout.addWidget(list_group)
@@ -1331,174 +1575,585 @@ class WaveConsole(QMainWindow):
         remove_btn.setStyleSheet(BTN_DANGER)
         remove_btn.clicked.connect(self._app_remove)
 
-        batch_btn = QPushButton("批量快捷方式")
-        batch_btn.setStyleSheet(BTN_INFO)
-        batch_btn.clicked.connect(self._app_batch)
-
-        pin_btn = QPushButton("固定到任务栏")
-        pin_btn.setStyleSheet(BTN_PRIMARY)
-        pin_btn.clicked.connect(self._app_pin)
-
-        refresh_btn = QPushButton("刷新列表")
-        refresh_btn.setStyleSheet(BTN_DEFAULT)
-        refresh_btn.clicked.connect(self._refresh_app_list)
-
         btn_grid.addWidget(add_btn)
         btn_grid.addWidget(remove_btn)
-        btn_grid.addWidget(batch_btn)
-        btn_grid.addWidget(pin_btn)
         btn_grid.addStretch()
-        btn_grid.addWidget(refresh_btn)
         layout.addLayout(btn_grid)
 
         page.setLayout(layout)
 
         QTimer.singleShot(300, self._refresh_app_list)
+        self._app_refresh_timer = QTimer(self)
+        self._app_refresh_timer.timeout.connect(self._refresh_app_list)
+        self._app_refresh_timer.start(5000)
         return page
 
     def _refresh_app_list(self):
         """刷新应用列表"""
-        self.app_list.clear()
+        self.app_table.setRowCount(0)
         apps_path = os.path.join(SCRIPT_DIR, "apps")
         if not os.path.isdir(apps_path):
             apps_path = APPS_DIR
 
         if not os.path.isdir(apps_path):
-            item = QListWidgetItem("应用目录不存在")
+            self.app_table.setRowCount(1)
+            item = QTableWidgetItem("应用目录不存在")
             item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
-            self.app_list.addItem(item)
+            self.app_table.setItem(0, 0, item)
             return
 
-        found = False
+        # Detect user home for shortcut checks
+        real_home = self._get_real_user_home()
+        desktop_dir = os.path.join(real_home, "桌面")
+        if not os.path.isdir(desktop_dir):
+            desktop_dir = os.path.join(real_home, "Desktop")
+
+        rows = []
         for entry in sorted(os.listdir(apps_path)):
             app_dir = os.path.join(apps_path, entry)
             info_file = os.path.join(app_dir, "info")
             if not os.path.isfile(info_file):
                 continue
 
-            found = True
-            # 读取应用路径
             exe_path = ""
+            category = ""
             try:
                 with open(info_file, 'r') as f:
                     for line in f:
                         if line.startswith("WIN_EXECUTABLE="):
                             exe_path = line.split("=", 1)[1].strip().strip('"\'')
-                            break
+                        elif line.startswith("APP_CATEGORY="):
+                            category = line.split("=", 1)[1].strip().strip('"\'')
             except Exception:
                 pass
 
-            display = f"{entry}"
-            if exe_path:
-                display += f"  ({exe_path})"
-            self.app_list.addItem(display)
+            # Check shortcut status
+            has_desktop = os.path.isfile(os.path.join(desktop_dir, f"wave-{entry}.desktop"))
+            has_menu = os.path.isfile(f"/usr/share/applications/wave-{entry}.desktop")
+            has_taskbar = os.path.isfile(os.path.join(real_home, ".config", "ukui", "panel", f"wave-{entry}.desktop"))
 
-        if not found:
-            item = QListWidgetItem("暂无已注册应用")
-            item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
-            self.app_list.addItem(item)
+            rows.append((entry, exe_path, category, has_desktop, has_menu, has_taskbar))
 
-    def _get_app_script(self):
-        """获取 wave-app.sh 路径"""
-        local = os.path.join(SCRIPT_DIR, "wave-app.sh")
-        if os.path.isfile(local):
-            return local
-        return os.path.join(WAVE_DIR, "wave-app.sh")
+        self.app_table.setRowCount(len(rows))
+        for i, (name, exe, cat, desk, menu, taskbar) in enumerate(rows):
+            self.app_table.setItem(i, 0, QTableWidgetItem(name))
+            self.app_table.setItem(i, 1, QTableWidgetItem(exe))
+            self.app_table.setItem(i, 2, QTableWidgetItem(cat))
+
+            for col, checked in [(3, desk), (4, menu), (5, taskbar)]:
+                cb = QCheckBox()
+                cb.setChecked(checked)
+                cb.setStyleSheet("QCheckBox { margin-left: 50%; margin-right: 50%; }")
+                cb.stateChanged.connect(lambda state, r=i, c=col: self._app_toggle_shortcut(r, c, state))
+                cell = QWidget()
+                cell_layout = QHBoxLayout(cell)
+                cell_layout.addWidget(cb)
+                cell_layout.setAlignment(Qt.AlignCenter)
+                cell_layout.setContentsMargins(0, 0, 0, 0)
+                self.app_table.setCellWidget(i, col, cell)
+
+    def _app_toggle_shortcut(self, row, col, state):
+        """表格中快捷方式复选框切换"""
+        item = self.app_table.item(row, 0)
+        if not item:
+            return
+        app_name = item.text()
+        desktop_content = self._build_desktop_file(app_name)
+        desktop_dir = self._get_desktop_dir()
+        home = self._get_real_user_home()
+        checked = state == Qt.Checked
+
+        if col == 3:  # 桌面
+            target = os.path.join(desktop_dir, f"wave-{app_name}.desktop")
+            if checked:
+                try:
+                    os.makedirs(desktop_dir, exist_ok=True)
+                    with open(target, 'w') as f:
+                        f.write(desktop_content)
+                    os.chmod(target, 0o755)
+                    self._chown_to_user(target)
+                    log_info("app", f"桌面快捷方式已创建: {app_name}")
+                except Exception as e:
+                    log_warn("app", f"桌面快捷方式创建失败: {e}")
+            else:
+                if os.path.isfile(target):
+                    os.remove(target)
+                    log_info("app", f"桌面快捷方式已删除: {app_name}")
+
+        elif col == 4:  # 菜单
+            target = f"/usr/share/applications/wave-{app_name}.desktop"
+            if checked:
+                try:
+                    with open(target, 'w') as f:
+                        f.write(desktop_content)
+                    os.chmod(target, 0o644)
+                    log_info("app", f"系统菜单入口已创建: {app_name}")
+                except Exception as e:
+                    log_warn("app", f"系统菜单入口创建失败: {e}")
+            else:
+                if os.path.isfile(target):
+                    os.remove(target)
+                    log_info("app", f"系统菜单入口已删除: {app_name}")
+
+        elif col == 5:  # 任务栏
+            panel_dir = os.path.join(home, ".config", "ukui", "panel")
+            target = os.path.join(panel_dir, f"wave-{app_name}.desktop")
+            if checked:
+                try:
+                    os.makedirs(panel_dir, exist_ok=True)
+                    with open(target, 'w') as f:
+                        f.write(desktop_content)
+                    os.chmod(target, 0o755)
+                    self._chown_to_user(target)
+                    self._chown_to_user(panel_dir)
+                    log_info("app", f"任务栏固定已创建: {app_name}")
+                except Exception as e:
+                    log_warn("app", f"任务栏固定创建失败: {e}")
+            else:
+                if os.path.isfile(target):
+                    os.remove(target)
+                    log_info("app", f"任务栏固定已删除: {app_name}")
+
+    def _app_edit(self, row, col):
+        """双击编辑应用"""
+        item = self.app_table.item(row, 0)
+        if not item:
+            return
+        old_name = item.text()
+        info = self._get_app_info(old_name)
+        old_path = info.get("WIN_EXECUTABLE", "")
+        old_category = info.get("APP_CATEGORY", "")
+        old_drives = info.get("WIN_DRIVES", "")
+
+        # 编辑对话框
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"编辑应用 - {old_name}")
+        dialog.setMinimumWidth(450)
+        dlg_layout = QVBoxLayout(dialog)
+
+        form = QFormLayout()
+        path_edit = QLineEdit(old_path)
+        path_edit.setPlaceholderText("例如: C:\\Program Files\\App.exe")
+        name_edit = QLineEdit(old_name)
+
+        category_combo = QComboBox()
+        category_combo.setEditable(True)
+        category_combo.addItems(["Application", "Office", "Development", "Graphics", "Network", "Education", "Utility"])
+        idx = category_combo.findText(old_category)
+        if idx >= 0:
+            category_combo.setCurrentIndex(idx)
+        else:
+            category_combo.setCurrentText(old_category)
+
+        drives_edit = QLineEdit(old_drives)
+        drives_edit.setPlaceholderText("可选，格式: ShareName:Path，多个用逗号分隔")
+        icon_btn = QPushButton("选择图标文件（可选）")
+        icon_path = [""]
+
+        def _pick_icon():
+            p, _ = QFileDialog.getOpenFileName(dialog, "选择图标", "", "图标 (*.png *.svg *.ico *.xpm)")
+            if p:
+                icon_path[0] = p
+                icon_btn.setText(p)
+
+        icon_btn.clicked.connect(_pick_icon)
+
+        form.addRow("应用路径 *:", path_edit)
+        form.addRow("应用名称 *:", name_edit)
+        form.addRow("分类:", category_combo)
+        form.addRow("驱动映射:", drives_edit)
+        form.addRow("图标:", icon_btn)
+        dlg_layout.addLayout(form)
+
+        btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btn_box.accepted.connect(dialog.accept)
+        btn_box.rejected.connect(dialog.reject)
+        dlg_layout.addWidget(btn_box)
+
+        if dialog.exec_() != QDialog.Accepted:
+            return
+
+        new_name = name_edit.text().strip()
+        new_path = path_edit.text().strip()
+        if not new_name or not new_path:
+            QMessageBox.warning(self, "提示", "应用名称和应用路径为必填项")
+            return
+
+        category = category_combo.currentText().strip()
+        drives = drives_edit.text().strip()
+        icon = icon_path[0]
+
+        apps_path = self._get_apps_path()
+
+        # 如果改名，需要重命名目录
+        if new_name != old_name:
+            old_dir = os.path.join(apps_path, old_name)
+            new_dir = os.path.join(apps_path, new_name)
+            if os.path.isdir(old_dir):
+                os.rename(old_dir, new_dir)
+            # 重命名快捷方式文件
+            home = self._get_real_user_home()
+            desktop_dir = self._get_desktop_dir()
+            old_files = [
+                os.path.join(desktop_dir, f"wave-{old_name}.desktop"),
+                f"/usr/share/applications/wave-{old_name}.desktop",
+                os.path.join(home, ".config", "ukui", "panel", f"wave-{old_name}.desktop"),
+            ]
+            for old_file in old_files:
+                if os.path.isfile(old_file):
+                    new_file = old_file.replace(f"wave-{old_name}", f"wave-{new_name}")
+                    os.rename(old_file, new_file)
+
+        app_dir = os.path.join(apps_path, new_name)
+        os.makedirs(app_dir, exist_ok=True)
+
+        # 写入 info 文件
+        info_lines = [f'WIN_EXECUTABLE="{new_path}"']
+        if drives:
+            info_lines.append(f'WIN_DRIVES="{drives}"')
+        if category:
+            info_lines.append(f'APP_CATEGORY="{category}"')
+        with open(os.path.join(app_dir, "info"), 'w') as f:
+            f.write("\n".join(info_lines) + "\n")
+
+        # 复制新图标
+        if icon and os.path.isfile(icon):
+            import shutil
+            ext = os.path.splitext(icon)[1]
+            for old in os.listdir(app_dir):
+                if old.startswith("icon.") and os.path.isfile(os.path.join(app_dir, old)):
+                    os.remove(os.path.join(app_dir, old))
+            shutil.copy2(icon, os.path.join(app_dir, f"icon{ext}"))
+
+        log_info("app", f"应用已编辑: {old_name} -> {new_name}")
+        self._refresh_app_list()
+        self.status_bar.showMessage("就绪")
 
     def _app_add(self):
         """添加应用"""
-        app_script = self._get_app_script()
-        if not os.path.isfile(app_script):
-            QMessageBox.warning(self, "错误", f"应用管理脚本不存在:\n{app_script}")
+        log_info("app", "添加应用")
+
+        # 添加应用对话框
+        dialog = QDialog(self)
+        dialog.setWindowTitle("添加应用")
+        dialog.setMinimumWidth(450)
+        dlg_layout = QVBoxLayout(dialog)
+
+        form = QFormLayout()
+        path_edit = QLineEdit()
+        path_edit.setPlaceholderText("例如: C:\\Program Files\\App.exe")
+        name_edit = QLineEdit()
+
+        def _on_path_changed(text):
+            if not name_edit.text().strip():
+                p = text.strip().rstrip('\\/')
+                if p:
+                    # 兼容 Windows 反斜杠路径
+                    name = p.replace('\\', '/').split('/')[-1]
+                    name = os.path.splitext(name)[0]
+                    name_edit.setText(name)
+
+        path_edit.textChanged.connect(_on_path_changed)
+
+        category_combo = QComboBox()
+        category_combo.setEditable(True)
+        category_combo.addItems(["Application", "Office", "Development", "Graphics", "Network", "Education", "Utility"])
+        drives_edit = QLineEdit()
+        drives_edit.setPlaceholderText("可选，格式: ShareName:Path，多个用逗号分隔")
+        icon_btn = QPushButton("选择图标文件（可选）")
+        icon_path = [""]
+
+        def _pick_icon():
+            p, _ = QFileDialog.getOpenFileName(dialog, "选择图标", "", "图标 (*.png *.svg *.ico *.xpm)")
+            if p:
+                icon_path[0] = p
+                icon_btn.setText(p)
+
+        icon_btn.clicked.connect(_pick_icon)
+
+        form.addRow("应用路径 *:", path_edit)
+        form.addRow("应用名称 *:", name_edit)
+        form.addRow("分类:", category_combo)
+        form.addRow("驱动映射:", drives_edit)
+        form.addRow("图标:", icon_btn)
+        dlg_layout.addLayout(form)
+
+        btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btn_box.accepted.connect(dialog.accept)
+        btn_box.rejected.connect(dialog.reject)
+        dlg_layout.addWidget(btn_box)
+
+        if dialog.exec_() != QDialog.Accepted:
             return
 
-        # 简单输入对话框
-        name, ok = QInputDialog_getText(self, "添加应用", "请输入应用名称:")
-        if not ok or not name.strip():
+        name = name_edit.text().strip()
+        win_path = path_edit.text().strip()
+        if not name or not win_path:
+            QMessageBox.warning(self, "提示", "应用名称和 Windows 路径为必填项")
             return
 
-        name = name.strip()
-        path, ok = QInputDialog_getText(
-            self, "添加应用",
-            f"请输入 Windows 应用路径\n(例如: C:\\App\\program.exe):"
-        )
-        if not ok or not path.strip():
-            return
+        category = category_combo.currentText().strip()
+        drives = drives_edit.text().strip()
+        icon = icon_path[0]
 
-        self.status_bar.showMessage(f"正在添加应用: {name}...")
-        cmd = f'sudo bash "{app_script}" add --name "{name}" --path "{path.strip()}"'
-        stdout, stderr, rc = run_bash_simple(cmd, timeout=30)
+        log_info("app", f"添加应用: {name}, 路径: {win_path}")
 
-        if rc == 0:
-            QMessageBox.information(self, "成功", f"应用 '{name}' 添加成功")
-            self._refresh_app_list()
-        else:
-            QMessageBox.warning(self, "添加失败", f"添加应用失败:\n{stderr[-400:] or stdout[-400:]}")
+        # 创建应用目录和 info 文件
+        apps_path = os.path.join(SCRIPT_DIR, "apps")
+        if not os.path.isdir(apps_path):
+            apps_path = APPS_DIR
+
+        app_dir = os.path.join(apps_path, name)
+        os.makedirs(app_dir, exist_ok=True)
+
+        # 写入 info 文件
+        info_lines = [
+            f'WIN_EXECUTABLE="{win_path}"',
+        ]
+        if drives:
+            info_lines.append(f'WIN_DRIVES="{drives}"')
+        if category:
+            info_lines.append(f'APP_CATEGORY="{category}"')
+
+        info_path = os.path.join(app_dir, "info")
+        with open(info_path, 'w') as f:
+            f.write("\n".join(info_lines) + "\n")
+
+        # 复制图标
+        if icon and os.path.isfile(icon):
+            ext = os.path.splitext(icon)[1]
+            import shutil
+            shutil.copy2(icon, os.path.join(app_dir, f"icon{ext}"))
+
+        # 自动创建桌面快捷方式、系统菜单入口和任务栏固定
+        desktop_content = self._build_desktop_file(name)
+        desktop_dir = self._get_desktop_dir()
+        home = self._get_real_user_home()
+        created = []
+        failed = []
+
+        log_info("app", f"开始创建快捷方式: desktop_dir={desktop_dir}, home={home}")
+
+        # 桌面快捷方式
+        desktop_file = os.path.join(desktop_dir, f"wave-{name}.desktop")
+        try:
+            os.makedirs(desktop_dir, exist_ok=True)
+            with open(desktop_file, 'w') as f:
+                f.write(desktop_content)
+            os.chmod(desktop_file, 0o755)
+            self._chown_to_user(desktop_file)
+            created.append("桌面快捷方式")
+            log_info("app", f"桌面快捷方式已创建: {desktop_file}")
+        except Exception as e:
+            failed.append(f"桌面快捷方式: {e}")
+            log_warn("app", f"自动创建桌面快捷方式失败: {e}")
+
+        # 系统菜单入口
+        menu_file = f"/usr/share/applications/wave-{name}.desktop"
+        try:
+            with open(menu_file, 'w') as f:
+                f.write(desktop_content)
+            os.chmod(menu_file, 0o644)
+            created.append("系统菜单入口")
+            log_info("app", f"系统菜单入口已创建: {menu_file}")
+        except Exception as e:
+            failed.append(f"系统菜单入口: {e}")
+            log_warn("app", f"自动创建系统菜单入口失败: {e}")
+
+        # 任务栏固定
+        panel_dir = os.path.join(home, ".config", "ukui", "panel")
+        taskbar_file = os.path.join(panel_dir, f"wave-{name}.desktop")
+        try:
+            os.makedirs(panel_dir, exist_ok=True)
+            with open(taskbar_file, 'w') as f:
+                f.write(desktop_content)
+            os.chmod(taskbar_file, 0o755)
+            self._chown_to_user(taskbar_file)
+            self._chown_to_user(panel_dir)
+            created.append("任务栏固定")
+            log_info("app", f"任务栏固定已创建: {taskbar_file}")
+        except Exception as e:
+            failed.append(f"任务栏固定: {e}")
+            log_warn("app", f"自动固定到任务栏失败: {e}")
+
+        log_info("app", f"应用 '{name}' 添加成功，创建: {', '.join(created)}，失败: {', '.join(failed)}")
+        msg = f"应用 '{name}' 添加成功"
+        if created:
+            msg += f"\n已创建: {', '.join(created)}"
+        if failed:
+            msg += f"\n失败: {chr(10).join(failed)}"
+        QMessageBox.information(self, "成功", msg)
+        self._refresh_app_list()
         self.status_bar.showMessage("就绪")
+
+    def _get_apps_path(self):
+        """获取应用目录路径"""
+        apps_path = os.path.join(SCRIPT_DIR, "apps")
+        if not os.path.isdir(apps_path):
+            apps_path = APPS_DIR
+        return apps_path
+
+    def _get_app_info(self, app_name):
+        """读取应用 info 文件，返回字典"""
+        apps_path = self._get_apps_path()
+        info_file = os.path.join(apps_path, app_name, "info")
+        info = {}
+        if not os.path.isfile(info_file):
+            return info
+        try:
+            with open(info_file, 'r') as f:
+                for line in f:
+                    if '=' in line and not line.startswith('#'):
+                        k, v = line.split('=', 1)
+                        info[k.strip()] = v.strip().strip('"\'')
+        except Exception:
+            pass
+        return info
+
+    def _resolve_icon(self, app_name):
+        """获取应用图标路径"""
+        apps_path = self._get_apps_path()
+        app_dir = os.path.join(apps_path, app_name)
+        for ext in ['.svg', '.png', '.ico', '.xpm']:
+            p = os.path.join(app_dir, f"icon{ext}")
+            if os.path.isfile(p):
+                return p
+        # 回退到系统默认应用图标
+        for fallback in [
+            "/usr/share/icons/hicolor/scalable/apps/wave.svg",
+            "/usr/share/pixmaps/wave.png",
+            "/usr/share/icons/ukui-icon-theme-default/scalable/apps/application-default.svg",
+        ]:
+            if os.path.isfile(fallback):
+                return fallback
+        return "applications-other"
+
+    def _get_real_user_home(self):
+        """获取实际用户家目录"""
+        real_user = self._get_real_user()
+        if real_user and real_user != "root":
+            return os.path.expanduser(f"~{real_user}")
+        # 最后回退：检查常见用户目录
+        for d in ["/home/sclead"]:
+            if os.path.isdir(d):
+                return d
+        return os.path.expanduser("~")
+
+    def _get_real_user(self):
+        """获取实际用户名"""
+        real_user = os.environ.get("SUDO_USER", "")
+        if not real_user:
+            real_user = os.environ.get("PKEXEC_UID", "")
+        if not real_user:
+            try:
+                import pwd
+                for p in pwd.getpwall():
+                    if p.pw_uid >= 1000 and p.pw_name != "nobody":
+                        real_user = p.pw_name
+                        break
+            except Exception:
+                pass
+        return real_user if real_user else "root"
+
+    def _chown_to_user(self, path):
+        """将文件属主改为实际用户（以 root 运行时）"""
+        real_user = self._get_real_user()
+        if real_user and real_user != "root" and os.geteuid() == 0:
+            try:
+                import pwd
+                pw = pwd.getpwnam(real_user)
+                os.chown(path, pw.pw_uid, pw.pw_gid)
+            except Exception:
+                pass
+
+    def _get_desktop_dir(self):
+        """获取桌面目录"""
+        home = self._get_real_user_home()
+        desktop = os.path.join(home, "桌面")
+        if os.path.isdir(desktop):
+            return desktop
+        return os.path.join(home, "Desktop")
+
+    def _build_desktop_file(self, app_name):
+        """生成 .desktop 文件内容"""
+        info = self._get_app_info(app_name)
+        exe_path = info.get("WIN_EXECUTABLE", "")
+        desc = info.get("APP_DESCRIPTION", "Wave Application")
+        category = info.get("APP_CATEGORY", "Application")
+        icon = self._resolve_icon(app_name)
+        # 查找 launcher 脚本
+        launcher = ""
+        for p in [
+            os.path.join(WAVE_DIR, "bin", "wave-launcher"),
+            os.path.join(WAVE_DIR, "bin", "wave-launcher.sh"),
+            os.path.join(SCRIPT_DIR, "wave-launcher.sh"),
+        ]:
+            if os.path.isfile(p) and os.access(p, os.X_OK):
+                launcher = p
+                break
+
+        if not launcher:
+            log_warn("app", f"未找到 wave-launcher 脚本，应用 '{app_name}' 可能无法启动")
+        log_info("app", f"desktop文件: app={app_name}, launcher={launcher}, exec={launcher} {app_name}, icon={icon}")
+
+        console_log = LOG_FILE
+        return f"""[Desktop Entry]
+Version=1.0
+Type=Application
+Name={app_name}
+Comment={desc}
+Exec=bash -c 'echo "[\\$(date \\"+%Y-%m-%d %H:%M:%S\\")] [INFO] [launcher] 启动应用: {app_name}, launcher={launcher}, WAVE_DIR={SCRIPT_DIR}" >>{console_log} 2>&1; WAVE_DIR={SCRIPT_DIR} WAVE_LOG_DIR={LOG_DIR} {launcher} {app_name} >>{console_log} 2>&1'
+Icon={icon}
+Terminal=false
+Path={WAVE_DIR}
+Categories={category};
+"""
 
     def _app_remove(self):
         """移除应用"""
-        current = self.app_list.currentItem()
-        if not current:
+        log_info("app", "移除应用")
+        row = self.app_table.currentRow()
+        if row < 0:
             QMessageBox.warning(self, "提示", "请先选择要移除的应用")
             return
 
-        app_name = current.text().split("  ")[0].strip()
+        app_name = self.app_table.item(row, 0).text()
         reply = QMessageBox.question(
             self, "确认移除",
-            f"确定要移除应用 '{app_name}' 吗？",
+            f"确定要移除应用 '{app_name}' 吗？\n将同时删除快捷方式和任务栏固定。",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         if reply != QMessageBox.Yes:
             return
 
-        app_script = self._get_app_script()
         self.status_bar.showMessage(f"正在移除应用: {app_name}...")
-        cmd = f'sudo bash "{app_script}" remove "{app_name}"'
-        stdout, stderr, rc = run_bash_simple(cmd, timeout=30)
+        apps_path = self._get_apps_path()
+        app_dir = os.path.join(apps_path, app_name)
+        desktop_dir = self._get_desktop_dir()
+        home = self._get_real_user_home()
 
-        if rc == 0:
-            QMessageBox.information(self, "成功", f"应用 '{app_name}' 已移除")
-            self._refresh_app_list()
-        else:
-            QMessageBox.warning(self, "移除失败", f"移除应用失败:\n{stderr[-400:] or stdout[-400:]}")
-        self.status_bar.showMessage("就绪")
+        # 删除应用目录
+        if os.path.isdir(app_dir):
+            shutil.rmtree(app_dir)
 
-    def _app_batch(self):
-        """批量创建快捷方式"""
-        app_script = self._get_app_script()
-        if not os.path.isfile(app_script):
-            QMessageBox.warning(self, "错误", f"应用管理脚本不存在:\n{app_script}")
-            return
+        # 删除桌面快捷方式
+        desktop_file = os.path.join(desktop_dir, f"wave-{app_name}.desktop")
+        if os.path.isfile(desktop_file):
+            os.remove(desktop_file)
 
-        self.status_bar.showMessage("正在批量创建快捷方式...")
-        cmd = f'bash "{app_script}" batch'
-        stdout, stderr, rc = run_bash_simple(cmd, timeout=60)
+        # 删除系统菜单入口
+        menu_file = f"/usr/share/applications/wave-{app_name}.desktop"
+        if os.path.isfile(menu_file):
+            os.remove(menu_file)
 
-        if rc == 0:
-            QMessageBox.information(self, "成功", f"批量快捷方式创建完成\n\n{stdout[-500:]}")
-        else:
-            QMessageBox.warning(self, "失败", f"批量快捷方式创建失败:\n{stderr[-400:] or stdout[-400:]}")
-        self.status_bar.showMessage("就绪")
+        # 删除任务栏固定
+        taskbar_file = os.path.join(home, ".config", "ukui", "panel", f"wave-{app_name}.desktop")
+        if os.path.isfile(taskbar_file):
+            os.remove(taskbar_file)
 
-    def _app_pin(self):
-        """固定到任务栏"""
-        current = self.app_list.currentItem()
-        if not current:
-            QMessageBox.warning(self, "提示", "请先选择要固定的应用")
-            return
-
-        app_name = current.text().split("  ")[0].strip()
-        app_script = self._get_app_script()
-
-        self.status_bar.showMessage(f"正在固定应用到任务栏: {app_name}...")
-        cmd = f'bash "{app_script}" pin "{app_name}"'
-        stdout, stderr, rc = run_bash_simple(cmd, timeout=30)
-
-        if rc == 0:
-            QMessageBox.information(self, "成功", f"应用 '{app_name}' 已固定到任务栏")
-        else:
-            QMessageBox.warning(self, "失败", f"固定到任务栏失败:\n{stderr[-400:] or stdout[-400:]}")
+        log_info("app", f"应用 '{app_name}' 已移除")
+        QMessageBox.information(self, "成功", f"应用 '{app_name}' 已移除")
+        self._refresh_app_list()
         self.status_bar.showMessage("就绪")
 
     # ========================================================================
@@ -1600,8 +2255,11 @@ class WaveConsole(QMainWindow):
                 except ValueError:
                     pass
 
-            vm_limit = info.get("VM_LIMIT", "0")
-            self.lbl_lic_vm_limit.setText(vm_limit if vm_limit != "0" else "无限制")
+            vm_limit = info.get("VM_LIMIT", "-1")
+            if vm_limit in ("-1", "0", ""):
+                self.lbl_lic_vm_limit.setText("无限制")
+            else:
+                self.lbl_lic_vm_limit.setText(vm_limit)
 
             app_limit = info.get("APP_LIMIT", "0")
             if app_limit in ("unlimited", "-1"):
@@ -1638,9 +2296,14 @@ class WaveConsole(QMainWindow):
     def _license_export_fingerprint(self):
         """导出设备指纹"""
         log_info("license", "导出设备指纹")
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        default_name = f"wave-fingerprint-{timestamp}.txt"
+        desktop = os.path.expanduser("~/桌面")
+        if not os.path.isdir(desktop):
+            desktop = os.path.expanduser("~/Desktop")
         save_path, _ = QFileDialog.getSaveFileName(
             self, "导出设备指纹",
-            os.path.expanduser("~/wave-fingerprint.txt"),
+            os.path.join(desktop, default_name),
             "文本文件 (*.txt);;所有文件 (*.*)"
         )
         if not save_path:
@@ -1663,6 +2326,7 @@ class WaveConsole(QMainWindow):
 
     def _license_import(self):
         """导入授权文件"""
+        log_info("license", "导入授权文件")
         file_path, _ = QFileDialog.getOpenFileName(
             self, "选择授权文件",
             os.path.expanduser("~"),
@@ -1675,6 +2339,12 @@ class WaveConsole(QMainWindow):
         stdout, stderr, rc = run_bash(f'license_import "{file_path}"')
 
         if rc == 0:
+            # 修复 license 目录权限，让普通用户可读
+            real_user = self._get_real_user()
+            if real_user and real_user != "root":
+                run_bash_simple(f'chmod 755 "{LICENSE_DIR}" 2>/dev/null')
+                run_bash_simple(f'chmod 644 "{LICENSE_DIR}/license.key" 2>/dev/null')
+                run_bash_simple(f'chown {real_user}:{real_user} "{LICENSE_DIR}" "{LICENSE_DIR}/license.key" 2>/dev/null')
             QMessageBox.information(self, "导入成功", f"授权文件导入成功\n\n{stdout[-300:]}")
             self._refresh_license()
         else:
@@ -1686,6 +2356,7 @@ class WaveConsole(QMainWindow):
 
     def _license_check(self):
         """检查授权有效性"""
+        log_info("license", "检查授权有效性")
         self.status_bar.showMessage("正在检查授权有效性...")
         stdout, stderr, rc = run_bash('license_check')
 
@@ -1726,12 +2397,6 @@ class WaveConsole(QMainWindow):
 
         toolbar.addStretch()
 
-        refresh_log_btn = QPushButton("刷新")
-        refresh_log_btn.setStyleSheet(BTN_DEFAULT)
-        refresh_log_btn.setMinimumWidth(80)
-        refresh_log_btn.clicked.connect(self._load_log)
-        toolbar.addWidget(refresh_log_btn)
-
         export_log_btn = QPushButton("导出日志")
         export_log_btn.setStyleSheet(BTN_INFO)
         export_log_btn.setMinimumWidth(100)
@@ -1750,12 +2415,21 @@ class WaveConsole(QMainWindow):
         page.setLayout(layout)
 
         QTimer.singleShot(500, self._load_log)
+        self._log_refresh_timer = QTimer(self)
+        self._log_refresh_timer.timeout.connect(self._load_log)
+        self._log_refresh_timer.start(5000)
         return page
 
     def _load_log(self):
         """加载日志"""
         category = self.log_category_combo.currentText()
         lines = self.log_lines_combo.currentText()
+
+        # 记录刷新前滚动位置
+        sb = self.log_text.verticalScrollBar()
+        old_pos = sb.value()
+        old_max = sb.maximum()
+        was_at_bottom = old_max > 0 and old_pos >= old_max - 5
 
         if not os.path.isfile(LOG_FILE):
             self.log_text.setText("暂无日志")
@@ -1784,19 +2458,32 @@ class WaveConsole(QMainWindow):
 
         self.log_text.setText(content if content.strip() else "暂无匹配日志")
 
+        # 恢复滚动位置
+        if was_at_bottom:
+            self.log_text.verticalScrollBar().setValue(self.log_text.verticalScrollBar().maximum())
+        else:
+            self.log_text.verticalScrollBar().setValue(old_pos)
+
     def _export_log(self):
         """导出日志文件"""
+        log_info("log", "导出日志文件")
         if not os.path.isfile(LOG_FILE):
             QMessageBox.information(self, "提示", "暂无日志可导出")
             return
 
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        desktop = os.path.expanduser("~/桌面")
+        if not os.path.isdir(desktop):
+            desktop = os.path.expanduser("~/Desktop")
+        default_name = f"wave-console-{timestamp}.log"
         save_path, _ = QFileDialog.getSaveFileName(
             self, "导出日志",
-            os.path.expanduser("~/wave-console.log"),
+            os.path.join(desktop, default_name),
             "日志文件 (*.log);;所有文件 (*.*)"
         )
         if save_path:
             shutil.copy2(LOG_FILE, save_path)
+            log_info("log", f"日志已导出到: {save_path}")
             QMessageBox.information(self, "导出成功", f"日志已导出到:\n{save_path}")
 
 
@@ -1927,8 +2614,57 @@ class PCIDeviceDialog(QDialog):
 # 主入口
 # ============================================================================
 
+def _detect_display():
+    """自动检测并设置 DISPLAY 和 XAUTHORITY 环境变量"""
+    import glob as _glob
+
+    if os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'):
+        return
+
+    # 从 /tmp/.X11-unix/ 检测可用的 X display
+    x_sockets = sorted(_glob.glob('/tmp/.X11-unix/X*'))
+    if not x_sockets:
+        return
+
+    display_num = os.path.basename(x_sockets[0]).lstrip('X')
+    display = f':{display_num}'
+    os.environ['DISPLAY'] = display
+
+    # 按优先级搜索 XAUTHORITY
+    real_user = os.environ.get('SUDO_USER', '')
+    real_uid = None
+    if real_user:
+        try:
+            import pwd
+            real_uid = pwd.getpwnam(real_user).pw_uid
+        except Exception:
+            pass
+
+    auth_candidates = [
+        f'/run/lightdm/root/{display}',
+        f'/run/lightdm/{real_user}/{display}' if real_user else '',
+        f'/run/user/{real_uid}/mutter-Xwaylandauth*' if real_uid else '',
+        os.path.expanduser(f'~{real_user}/.Xauthority') if real_user else '',
+        os.path.expanduser('~/.Xauthority'),
+    ]
+
+    for candidate in auth_candidates:
+        if not candidate:
+            continue
+        if '*' in candidate:
+            matches = _glob.glob(candidate)
+            if matches:
+                os.environ['XAUTHORITY'] = matches[0]
+                break
+        elif os.path.isfile(candidate):
+            os.environ['XAUTHORITY'] = candidate
+            break
+
+
 def main():
-    # 检查图形界面环境
+    # 自动检测图形显示环境
+    _detect_display()
+
     if not os.environ.get('DISPLAY') and not os.environ.get('WAYLAND_DISPLAY'):
         print("错误: 未在图形界面环境中运行")
         print("")
